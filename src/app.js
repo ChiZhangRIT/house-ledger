@@ -113,7 +113,7 @@ const ctx = {
   setTheme: (th) => { L.theme = th; saveLocal(); applyTheme(); render(); },
   get editVersion() { return editVersion; },
   build: BUILD,
-  /** 新版本已经在后台装好、这一页跑的还是旧代码（设置 → 隐私与关于里说一声） */
+  /** 新版本已经在后台装好、这一页跑的还是旧代码（设置 → 关于里说一声） */
   updateReady: () => updateReady,
 };
 
@@ -230,7 +230,7 @@ setInterval(() => { if (document.visibilityState === 'visible') syncSoon(); }, 6
 // 主屏幕上的 App 常常几天都只是切回来、不是重新打开，浏览器只在打开（导航）时才去看 sw.js 变了没有，
 // register() 对已经装好的也不再检查：所以启动后、切回来时（最多半小时一次）自己 update()。
 // sw.js 装好就 skipWaiting + clients.claim（这里不改）：新 worker 接管这一页时有 controllerchange，可这一页跑的还是打开时的代码，
-// 关掉再打开才是新版，在「设置 → 隐私与关于」里说一声。第一次装（之前没有控制者）也有 controllerchange，那不算新版；
+// 关掉再打开才是新版，在「设置 → 关于」里说一声。第一次装（之前没有控制者）也有 controllerchange，那不算新版；
 // 打开时程序文件走网络、页面已经是新代码，随后才换 worker 的也不算——所以要用 version.js 的 newerBuild 比版本号
 const UPDATE_EVERY = 30 * 60 * 1000;
 let updateReady = false, lastUpdateCheck = 0;

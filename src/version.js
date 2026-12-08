@@ -1,6 +1,6 @@
 // 当前版本号，和 sw.js 的 CACHE 是同一个名字（tests/sw.test.mjs 检查两处一样）。发新版时两处一起改。
-// 单独一个文件：设置页面底部显示它；app.js 拿它判断后台装好的新版是不是比正在跑的这一份新。
-export const BUILD = 'house-ledger-v25';
+// 单独一个文件：设置页面底部的关于卡片显示它；app.js 拿它判断后台装好的新版是不是比正在跑的这一份新。
+export const BUILD = 'house-ledger-v26';
 
 const num = name => { const m = /^house-ledger-v(\d+)$/.exec(name); return m ? Number(m[1]) : null; };
 /**

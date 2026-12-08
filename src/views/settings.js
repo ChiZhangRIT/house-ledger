@@ -1,5 +1,5 @@
-// 当前房屋资料；账单、住户、App 三组设置，版本号放在页面底部。App 设置第一行是语言（四个 App 一样：一行、系统下拉菜单、选了马上生效），
-// 下面是同步、外观、数据、隐私与关于（新版本下载好了的提示）。
+// 当前房屋资料；账单、住户、App 三组设置，页面底部是关于卡片。App 设置第一行是语言（四个 App 一样：一行、系统下拉菜单、选了马上生效），
+// 下面是同步、外观、数据、隐私说明；关于卡片显示版本号及新版本下载好了的提示。
 import { h, openSheet, copyText, download, toast, confirmDialog } from '../ui/dom.js';
 import { t, getLang, LANGS, LANG_LABELS } from '../i18n.js';
 import { normalizeState, mergeStates, live, canon } from '../core/store.js';
@@ -78,13 +78,21 @@ export function render(root, ctx) {
   appSettings.append(h('section.card.settings-sec.settings-line', null, row(t('set.theme'),
     h('select', { 'aria-label': t('set.theme'), dataset: { fid: 'set-theme' }, onchange: e => ctx.setTheme(e.target.value) }, ['auto', 'light', 'dark'].map(v => h('option', { value: v, selected: (ctx.L.theme || 'auto') === v }, t('theme.' + v)))))));
 
-  // 隐私与关于：新版本下载好了（app.js 在启动、切回来时检查）就展开说一声
-  const updateReady = !!(ctx.updateReady && ctx.updateReady());
   appSettings.append(dataSettings,
-    h('details.card.settings-sec', { open: updateReady }, h('summary', null, t('set.about')), h('ul.small', null, ['privacy.local', 'privacy.pdf', 'privacy.sync', 'privacy.home'].map(k => h('li', null, t(k)))), h('p.note', null, 'pdf.js © Mozilla (Apache-2.0)'),
-      h('p.small.settings-update', { role: 'status', hidden: !updateReady }, t('set.updateReady', { app: t('app.name') }))));
-  root.append(billSettings, tenantSettings, appSettings,
-    h('footer.small.muted.settings-version', null, t('set.version', { v: ctx.build })));
+    h('details.card.settings-sec', null, h('summary', null, t('set.privacy')),
+      h('ul.small', null, ['privacy.pdf', 'privacy.sync', 'privacy.home'].map(k => h('li', null, t(k)))),
+      h('p.note', null, 'pdf.js © Mozilla (Apache-2.0)')));
+
+  // 和 PickNest 一样，关于卡片始终展开；新版本下载好了（app.js 在启动、切回来时检查）就在版本号下说一声
+  const updateReady = !!(ctx.updateReady && ctx.updateReady());
+  const about = group(t('set.about'), h('div.card.settings-about', null,
+    h('div.settings-about-top', null,
+      h('img', { src: 'icons/icon-180-v3.png', alt: '', width: 48, height: 48, onerror: e => e.target.remove() }),
+      h('div', null, h('b', null, t('app.name')), h('p.small.muted', null, t('set.aboutLine')))),
+    h('p.small', null, t('privacy.local')),
+    h('p.small.muted.settings-version', null, t('set.version', { v: ctx.build })),
+    h('p.small.settings-update', { role: 'status', hidden: !updateReady }, t('set.updateReady', { app: t('app.name') }))));
+  root.append(billSettings, tenantSettings, appSettings, about);
 }
 
 const SETTING_LABEL = { propertyName: 'set.property', rentCycleDay: 'set.cycleDay', graceDays: 'set.grace', ledgerStart: 'set.legacyLedger', prorate: 'set.prorate', payInstructions: 'set.payInstructions', anomalyPct: 'set.anomalyPct', anomalyMin: 'set.anomalyMin', expectLateDays: 'set.expectLate' };
