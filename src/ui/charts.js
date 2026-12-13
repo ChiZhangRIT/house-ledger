@@ -112,7 +112,7 @@ function frame(container, opts, drawPlot, legendKind) {
   if (opts.title) htmlEl('div', 'viz-title', head, opts.title);
   const actions = htmlEl('div', 'viz-actions', head);
   let limits = null, domain = null;
-  const scale = legendKind === 'bar' ? htmlEl('button', 'viz-toggle', actions, t('viz.axisAuto')) : null;
+  const scale = legendKind === 'bar' && opts.axisControl !== false ? htmlEl('button', 'viz-toggle', actions, t('viz.axisAuto')) : null;
   if (scale) {
     scale.type = 'button';
     scale.setAttribute('aria-haspopup', 'dialog');
@@ -146,7 +146,7 @@ function frame(container, opts, drawPlot, legendKind) {
     const lg = htmlEl('div', 'viz-legend', container);
     for (const s of shown) {
       const it = htmlEl('span', 'viz-legend-item', lg);
-      htmlEl('span', 'viz-key ' + (s.muted ? 'line muted' : legendKind), it).style.setProperty('--k', s.color);
+      htmlEl('span', 'viz-key ' + (s.muted ? 'line muted' : (s.kind || legendKind) + (s.dashed ? ' dashed' : '')), it).style.setProperty('--k', s.color);
       htmlEl('span', null, it, s.name);
     }
   }
@@ -157,10 +157,10 @@ function frame(container, opts, drawPlot, legendKind) {
   const table = htmlEl('div', 'viz-table', container);
   table.hidden = true;
   const help = opts.billHelp ? htmlEl('p', 'note viz-help', container) : null;
-  if (help) {
-    for (const input of ['touch', 'mouse']) htmlEl('span', 'viz-' + input + '-help', help,
-      t('viz.' + input + 'Help') + (opts.visibleCount && opts.labels.length > opts.visibleCount ? ' ' + t('viz.' + input + 'Scroll') : ''));
-  }
+  const helpText = ['touch', 'mouse'].map(input => help && htmlEl('span', 'viz-' + input + '-help', help));
+  // 能不能横向滚动要画完才知道（每屏放几张可能因为柱子太多而少于 visibleCount）
+  const setHelp = scrolls => ['touch', 'mouse'].forEach((input, i) => { if (helpText[i]) helpText[i].textContent = t('viz.' + input + 'Help') + (scrolls ? ' ' + t('viz.' + input + 'Scroll') : ''); });
+  setHelp(opts.visibleCount && opts.labels.length > opts.visibleCount);
   toggle.onclick = () => {
     hideTip();
     const on = table.hidden;
@@ -178,6 +178,7 @@ function frame(container, opts, drawPlot, legendKind) {
     const scroll = plot.scrollLeft;
     hideTip();
     domain = drawPlot(plot, w, limits);
+    if (domain && typeof domain.scrolls === 'boolean') setHelp(domain.scrolls);
     if (scale) {
       scale.textContent = t(limits ? 'viz.axisCustom' : 'viz.axisAuto');
       scale.setAttribute('aria-pressed', String(!!limits));
@@ -210,7 +211,9 @@ function renderTable(el, opts) {
     for (const s of opts.series) {
       const v = s.values[i];
       if (v != null) { sum += v; any = true; }
-      htmlEl('td', 'num', tr, v == null ? '—' : opts.format(v));
+      const td = htmlEl('td', 'num', tr, v == null ? '—' : (s.format || opts.format)(v, i));
+      const note = s.cellNote?.(i);
+      if (note) htmlEl('div', 'sub', td, note);
     }
     if (opts.stacked && opts.series.length > 1) htmlEl('td', 'num', tr, any ? opts.format(sum) : '—');
   });
@@ -220,7 +223,7 @@ const PAD = { top: 10, right: 12, bottom: 26, left: 52 };
 
 /**
  * 柱状图。
- * opts: { labels, longLabels?, series: [{ key, name, color, values }], stacked, format(v), tickFormat(v), visibleCount?, height?, title?, onSelect?(i), selected?, billHelp? }
+ * opts: { labels, longLabels?, series: [{ key, name, color, values, pointName?(i), missingName?(i), cellNote?(i) }], stacked, format(v), tickFormat(v), visibleCount?, minBarWidth?, height?, title?, onSelect?(i), selected?, billHelp? }
  */
 export function columnChart(container, opts) {
   frame(container, opts, (plot, viewportWidth, limits) => {
@@ -230,7 +233,11 @@ export function columnChart(container, opts) {
     const domain = axisDomain(min, max, 4, limits), { ticks, y0, y1 } = domain;
     const tickFormat = limits ? v => axisNumber.format(v) : opts.tickFormat;
     const left = limits ? Math.min(120, Math.max(PAD.left, ...ticks.map(v => tickFormat(v).length * 7 + 10))) : PAD.left;
-    const n = opts.labels.length, count = Math.max(1, Math.min(n, opts.visibleCount || n));
+    // minBarWidth：并排的柱子太多（比如往年同期），窄屏放不下 12 张时少放几张，柱子不细于这个宽度
+    // 柱间距和下面画柱子时一样：一组宽到 48px 以上时间距 4px，否则 2px
+    const slots0 = opts.stacked ? 1 : opts.series.length, bandFor = gap => (slots0 * opts.minBarWidth + (slots0 - 1) * gap) * 1.5;
+    const minBand = !opts.minBarWidth ? 0 : bandFor(2) < 48 ? bandFor(2) : bandFor(4);
+    const n = opts.labels.length, count = Math.max(1, Math.min(n, opts.visibleCount || n, minBand ? Math.floor((viewportWidth - left - PAD.right) / minBand) : Infinity));
     const width = opts.visibleCount ? (viewportWidth - left - PAD.right) * n / count + left + PAD.right : viewportWidth;
     const iw = Math.max(40, width - left - PAD.right), band = iw / Math.max(1, n);
     const verticalLabels = opts.visibleCount && band < 48;
@@ -284,9 +291,11 @@ export function columnChart(container, opts) {
         'aria-label': `${opts.longLabels ? opts.longLabels[i] : opts.labels[i]}` }, svg);
       const show = () => {
         groups.forEach(gg => gg.classList.remove('hover')); g.classList.add('hover');
-        const rows = opts.series.filter(s => s.values[i] != null).map(s => ({ color: s.color, kind: 'bar', name: s.name, value: opts.format(s.values[i]) }));
+        // pointName：这一点的系列名（比如带上真实参考日期）；missingName：没有数值时要说明的原因
+        const rows = opts.series.map(s => (s.values[i] != null ? { color: s.color, kind: 'bar', name: s.pointName?.(i) ?? s.name, value: opts.format(s.values[i]) }
+          : s.missingName?.(i) ? { color: s.color, kind: 'bar', name: s.missingName(i), value: '—' } : null)).filter(Boolean);
         const total = opts.stacked && rows.length > 1 ? { name: opts.totalLabel || 'Total', value: opts.format(opts.series.reduce((a, s) => a + (s.values[i] || 0), 0)) } : null;
-        showTip(container, 0, 0, opts.longLabels ? opts.longLabels[i] : opts.labels[i], rows.reverse(), total,
+        showTip(container, 0, 0, opts.longLabels ? opts.longLabels[i] : opts.labels[i], opts.stacked ? rows.reverse() : rows, total,
           { anchor: plot, onSelect: opts.onSelect ? () => opts.onSelect(i) : null });
       };
       const begin = () => { cancelled = false; };
@@ -308,7 +317,7 @@ export function columnChart(container, opts) {
       plot.onscroll = () => axis.setAttribute('transform', `translate(${plot.scrollLeft},0)`);
       plot.onscroll();
     }
-    return { ...domain, clipped: limits ? bounds.filter(b => b && (b.min < y0 || b.max > y1)).length : 0 };
+    return { ...domain, clipped: limits ? bounds.filter(b => b && (b.min < y0 || b.max > y1)).length : 0, scrolls: !!opts.visibleCount && n > count };
   }, 'bar');
 }
 
@@ -392,4 +401,82 @@ export function sparkline(container, values, { width = 96, height = 28, color = 
   svgEl('path', { d, class: 'viz-line muted' }, svg);
   const li = values.length - 1;
   if (values[li] != null) svgEl('circle', { cx: X(li), cy: Y(values[li]), r: 3, style: `fill:${color}` }, svg);
+}
+
+/**
+ * 逐小时图：柱子是用电（左轴），折线是温度（右轴），共用同一条时间轴；可以放两天的柱子和温度对比。
+ * opts: { labels, longLabels, series: [{ name, color, values, kind: 'bar' | 'line', format(v, i), partial?: boolean[], dashed? }],
+ *         leftUnit, rightUnit, leftTick, rightTick, height?, title?, tableLabel, xName, note?(i), tickAt?(i, every) }
+ * 缺读数（null）不画，不当 0；不完整的小时（partial[i]）画成浅色，提示框里写明。
+ */
+export function hourlyChart(container, opts) {
+  frame(container, { ...opts, axisControl: false }, (plot, width) => {
+    plot.replaceChildren();
+    const bars = opts.series.filter(s => s.kind === 'bar'), lines = opts.series.filter(s => s.kind === 'line');
+    const n = opts.labels.length, H = opts.height || 240;
+    const pad = { top: 22, right: lines.length ? 46 : 12, bottom: 26, left: 50 };
+    const iw = Math.max(40, width - pad.left - pad.right), ih = H - pad.top - pad.bottom, band = iw / Math.max(1, n);
+    const kwh = bars.flatMap(s => s.values.filter(Number.isFinite));
+    const lt = niceTicks(0, Math.max(...kwh, 0) || 1, 4), l1 = lt[lt.length - 1];
+    const temps = lines.flatMap(s => s.values.filter(Number.isFinite));
+    const rt = temps.length ? niceTicks(Math.min(...temps), Math.max(...temps), 4) : null;
+    const YL = v => pad.top + ih - v / l1 * ih;
+    const YR = v => pad.top + ih - (v - rt[0]) / (rt[rt.length - 1] - rt[0]) * ih;
+    const svg = svgEl('svg', { width, height: H, viewBox: `0 0 ${width} ${H}`, role: 'img', 'aria-label': opts.title || '' }, plot);
+    for (const tv of lt) {
+      svgEl('line', { x1: pad.left, x2: pad.left + iw, y1: YL(tv), y2: YL(tv), class: tv === 0 ? 'viz-base' : 'viz-grid' }, svg);
+      svgEl('text', { x: pad.left - 6, y: YL(tv) + 4, 'text-anchor': 'end', class: 'viz-tick' }, svg).textContent = opts.leftTick(tv);
+    }
+    svgEl('text', { x: pad.left - 6, y: 11, 'text-anchor': 'end', class: 'viz-tick viz-unit' }, svg).textContent = opts.leftUnit;
+    if (rt) {
+      for (const tv of rt) svgEl('text', { x: pad.left + iw + 6, y: YR(tv) + 4, 'text-anchor': 'start', class: 'viz-tick' }, svg).textContent = opts.rightTick(tv);
+      svgEl('text', { x: pad.left + iw + 6, y: 11, 'text-anchor': 'start', class: 'viz-tick viz-unit' }, svg).textContent = opts.rightUnit;
+    }
+    const gap = band >= 20 ? 2 : 1, group = Math.min(48, band * (bars.length > 1 ? 0.8 : 2 / 3));
+    const barW = Math.max(1, (group - gap * (bars.length - 1)) / Math.max(1, bars.length));
+    const labelEvery = [1, 2, 3, 4, 6].find(k => band * k >= 38) || 6;
+    const cols = [];
+    for (let i = 0; i < n; i++) {
+      const cx = pad.left + band * i + band / 2;
+      const g = svgEl('g', { class: 'viz-col' }, svg);
+      cols.push(g);
+      bars.forEach((s, k) => {
+        const v = s.values[i];
+        if (!Number.isFinite(v)) return;
+        const cls = s.partial?.[i] ? 'viz-part partial' : 'viz-part';
+        drawBar(svgEl('g', { class: cls }, g), cx - group / 2 + k * (barW + gap), YL(v), barW, YL(0) - YL(v), s.color, 'top', false);
+      });
+      if (opts.tickAt ? opts.tickAt(i, labelEvery) : i % labelEvery === 0) svgEl('text', { x: cx, y: H - 8, 'text-anchor': 'middle', class: 'viz-tick' }, svg).textContent = opts.labels[i];
+    }
+    for (const s of lines) {
+      let d = '', pen = false;
+      s.values.forEach((v, i) => { if (!Number.isFinite(v)) { pen = false; return; } d += (pen ? 'L' : 'M') + (pad.left + band * i + band / 2) + ',' + YR(v); pen = true; });
+      svgEl('path', { d, class: 'viz-line' + (s.dashed ? ' dashed' : ''), style: `stroke:${s.color}` }, svg);
+      // 孤立的一个点连不成线，单独画出来
+      s.values.forEach((v, i) => { if (Number.isFinite(v) && !Number.isFinite(s.values[i - 1]) && !Number.isFinite(s.values[i + 1])) svgEl('circle', { cx: pad.left + band * i + band / 2, cy: YR(v), r: 3, class: 'viz-dot', style: `fill:${s.color}` }, svg); });
+    }
+    const hover = svgEl('g', { 'pointer-events': 'none' }, svg);
+    const hits = [];
+    const show = i => {
+      cols.forEach(c => c.classList.remove('hover')); cols[i].classList.add('hover');
+      hover.replaceChildren();
+      for (const s of lines) if (Number.isFinite(s.values[i])) svgEl('circle', { cx: pad.left + band * i + band / 2, cy: YR(s.values[i]), r: 4, class: 'viz-dot', style: `fill:${s.color}` }, hover);
+      const rows = opts.series.map(s => ({ color: s.color, kind: s.kind, name: s.name, value: s.values[i] == null ? '—' : s.format(s.values[i], i) }));
+      showTip(container, 0, 0, opts.longLabels ? opts.longLabels[i] : opts.labels[i], rows, opts.note?.(i) ? { name: opts.note(i), value: '' } : null, { anchor: plot });
+    };
+    for (let i = 0; i < n; i++) {
+      const hit = svgEl('rect', { x: pad.left + band * i, y: pad.top, width: band, height: ih, class: 'viz-hit', tabindex: i ? '-1' : '0', role: 'button',
+        'aria-label': opts.longLabels ? opts.longLabels[i] : opts.labels[i] }, svg);
+      hits.push(hit);
+      hit.addEventListener('focus', () => show(i));
+      hit.addEventListener('click', () => show(i));
+      hit.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') show(i); });
+      hit.addEventListener('keydown', e => {
+        const d = { ArrowRight: 1, ArrowLeft: -1, Home: -i, End: n - 1 - i }[e.key];
+        if (d && hits[i + d]) { e.preventDefault(); hits[i + d].focus(); }
+      });
+    }
+    svg.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') { cols.forEach(c => c.classList.remove('hover')); hover.replaceChildren(); hideTip(); } });
+    return {};
+  }, 'bar');
 }

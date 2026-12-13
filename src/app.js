@@ -12,6 +12,8 @@ import * as tenants from './views/tenants.js';
 import * as person from './views/person.js';
 import * as settings from './views/settings.js';
 import { openAdd, addFiles } from './views/add.js';
+import { loadUsage, saveUsage, usageChanges, withoutUsage, clearUsage } from './core/usageStore.js';
+import { createPge } from './views/pge.js';
 
 const KEY = 'hl.state', LKEY = 'hl.local';
 const VIEWS = { bills, bill: billDetail, tenants, person, settings };
@@ -29,10 +31,30 @@ let S = normalizeState(readJSON(KEY));
 let L = { lang: null, theme: 'auto', sync: null, prefs: {}, ...(readJSON(LKEY) || {}) };
 let editVersion = 0, cache = null, batching = 0, pending = false, silent = 0;
 
+// 用电明细单独存 IndexedDB（见 core/usageStore.js）；读进来之前和 IndexedDB 用不了时，照旧整份存 localStorage
+let usageStore = 'loading', usageTimer = null;
+const usageSaved = new Map();
 function saveState() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); }
+  try { localStorage.setItem(KEY, JSON.stringify(usageStore === 'idb' ? withoutUsage(S) : S)); }
   catch (e) { toast(t('err.storage'), { ms: 8000 }); }
+  if (usageStore === 'idb') { clearTimeout(usageTimer); usageTimer = setTimeout(flushUsage, 400); }
 }
+/** 把改过的明细写进 IndexedDB；写成功 → true */
+function flushUsage() {
+  clearTimeout(usageTimer);
+  const changes = usageChanges(usageSaved, S);
+  if (!changes.length) return Promise.resolve(true);
+  return saveUsage(changes).then(() => { for (const { c, rec } of changes) usageSaved.set(c + '/' + rec.id, rec); return true; })
+    .catch(() => { toast(t('err.storage'), { ms: 8000 }); return false; });
+}
+// 先把本机的明细读进来并补写进 IndexedDB，写成功后才从 localStorage 拿掉明细（中途关掉也不丢）；
+// IndexedDB 打不开（或一直没有回应）时照旧整份存 localStorage，也不让同步一直等着
+const usageLoaded = (typeof indexedDB === 'undefined' ? Promise.reject(new Error('no-idb'))
+  : Promise.race([loadUsage(), new Promise((_, reject) => setTimeout(() => reject(new Error('idb-timeout')), 8000))])).then(u => {
+  S = mergeStates(S, normalizeState({ data: u }));
+  cache = null; render();
+  return flushUsage();
+}).then(ok => { usageStore = ok ? 'idb' : 'local'; saveState(); }, () => { usageStore = 'local'; });
 function saveLocal() { try { localStorage.setItem(LKEY, JSON.stringify(L)); } catch (e) { /* 本机设置存不下也不影响使用 */ } }
 
 function changed() {
@@ -185,6 +207,7 @@ function render() {
         L.sync ? h('button.btn', { type: 'button', onclick: () => ctx.sync.stop() }, t('set.stopSync')) : null,
         h('button.btn.danger', { type: 'button', onclick: async () => {
           if (!(await confirmDialog({ message: t('set.clearConfirm'), confirmLabel: t('set.clear'), danger: true }))) return;
+          try { await clearUsage(); } catch (e) { /* 明细存储打不开：至少清掉账本 */ }
           localStorage.removeItem(KEY); location.reload();
         } }, t('set.clear')))));
   }
@@ -211,16 +234,19 @@ const sync = createSync({
   device: DEVICE,
 });
 ctx.sync = {
-  now: () => { lastSyncTry = Date.now(); return sync.syncNow(); },
+  // 等本机的用电明细读进来再同步，免得上传一份缺明细的账本
+  now: () => { lastSyncTry = Date.now(); return usageLoaded.then(() => sync.syncNow()); },
   checkRepo: sync.checkRepo,
   connect: (cfg) => { L.sync = cfg; saveLocal(); },
   stop: () => { clearTimeout(pushTimer); L.sync = null; saveLocal(); render(); },
 };
+// PG&E 用电明细：和 PG&E 页面里的书签小程序连接（见 views/pge.js）
+ctx.pge = createPge(ctx);
 function schedulePush() { clearTimeout(pushTimer); pushTimer = setTimeout(() => ctx.sync.now(), 1500); }
 const syncSoon = () => { if (L.sync && Date.now() - lastSyncTry > 5000) ctx.sync.now(); };
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') { syncSoon(); checkUpdate(); }
-  else if (L.sync && L.sync.dirty) ctx.sync.now();
+  else { if (usageStore === 'idb') flushUsage(); if (L.sync && L.sync.dirty) ctx.sync.now(); }
 });
 window.addEventListener('focus', () => { syncSoon(); if (cache && cache.today !== today()) render(); });
 window.addEventListener('online', () => { if (L.sync) ctx.sync.now(); });

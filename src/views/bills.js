@@ -2,10 +2,11 @@
 import { h } from '../ui/dom.js';
 import { t, money, period, date, num, pct } from '../i18n.js';
 import { columnChart } from '../ui/charts.js';
-import { UTILITIES, UTILITY_INFO, utilityRows, billCostSeries, utilityYearComparison } from '../core/utilities.js';
+import { UTILITIES, UTILITY_INFO, utilityRows, billCostSeries, utilityYearComparisons } from '../core/utilities.js';
 import { ITEM_COLOR } from '../ui/colors.js';
 import { emptyState } from './parts.js';
 import { fieldGuide } from './notes.js';
+import { electricityUsageSection } from './usage.js';
 
 export function render(root, ctx) {
   const D = ctx.D, prefs = ctx.L.prefs;
@@ -41,27 +42,40 @@ export function render(root, ctx) {
     stat(t('u.dailyCost'), last.perDay == null ? '—' : money(last.perDay) + t('u.perDaySuffix'),
       [dates(last), last.days > 0 && last.amount != null ? h('span', null, t('u.dailyFormula', { amount: money(last.amount), n: last.days })) : null])));
   root.append(h('p.note', null, t('u.amountBasis')));
+  // 往年同期：每张账单向前逐年独立比较；默认显示所有能比较的年份，可以逐年关掉（只存在这台设备上）
+  const comparisons = daily ? new Map(all.map(r => [r.bill.id, utilityYearComparisons(r, all)])) : null;
+  const refOf = (r, n) => comparisons.get(r.bill.id).find(c => c.years === n) || null;
+  const years = daily ? [...new Set(all.flatMap(r => comparisons.get(r.bill.id).filter(c => c.ok).map(c => c.years)))].sort((a, b) => a - b) : [];
+  // 每项 Utility 各自记住关掉了哪几年
+  const hiddenBy = prefs.yoyHidden && typeof prefs.yoyHidden === 'object' && !Array.isArray(prefs.yoyHidden) ? prefs.yoyHidden : {};
+  const hidden = new Set(Array.isArray(hiddenBy[key]) ? hiddenBy[key] : []);
+  const shownYears = years.filter(n => !hidden.has(n));
   root.append(h('div.chart-controls', null,
     h('div.seg-tabs', { role: 'group', 'aria-label': t('u.metric') }, ['total', 'daily'].map(m =>
-      h('button.seg-tab' + ((m === 'daily') === daily ? '.on' : ''), { type: 'button', 'aria-pressed': String((m === 'daily') === daily), onclick: () => set('utilityMetric', m) }, t('u.metric.' + m))))));
-  const comparisons = daily ? new Map(all.map(r => [r.bill.id, utilityYearComparison(r, all)])) : null;
+      h('button.seg-tab' + ((m === 'daily') === daily ? '.on' : ''), { type: 'button', 'aria-pressed': String((m === 'daily') === daily), onclick: () => set('utilityMetric', m) }, t('u.metric.' + m)))),
+    years.length ? h('div.year-toggles', { role: 'group', 'aria-label': t('u.yearsShown') }, years.map(n =>
+      h('button.year-toggle', { type: 'button', 'aria-pressed': String(!hidden.has(n)),
+        onclick: () => set('yoyHidden', { ...hiddenBy, [key]: hidden.has(n) ? [...hidden].filter(x => x !== n) : [...hidden, n] }) },
+        h('span.viz-key.bar', { style: `--k:${yearColor(n)}`, 'aria-hidden': 'true' }), t('u.yearsAgo', { n })))) : null));
   const chart = (field, title, format, tickFormat) => {
     const el = h('section.card.chart-card');
     const stacked = !daily && key === 'electricity' && field === 'amount';
     const valueKey = field === 'usage' ? 'usagePerDay' : 'perDay';
     const series = daily ? [
       { key, name: t('u.dailyRecorded'), color: info.color, values: rows.map(r => r[valueKey]) },
-      { key: 'lastYear', name: t('u.dailyLastYear'), color: 'var(--viz-muted)', values: rows.map(r => comparisons.get(r.bill.id)?.[valueKey] ?? null) },
+      ...shownYears.map(n => ({ key: 'y' + n, name: t('u.yearsAgoSeries', { n }), color: yearColor(n),
+        values: rows.map(r => { const c = refOf(r, n); return c?.ok ? c[valueKey] : null; }),
+        // 提示框和表格写出这一张账单真正的参考日期：同一个「前 n 年」系列里，各张账单的参考年份不同
+        pointName: i => { const c = refOf(rows[i], n); return t('u.yearsAgoAt', { n, range: period(c.start, c.end, 'iso') }); },
+        missingName: i => { const c = refOf(rows[i], n); if (!c) return null;
+          return c.ok ? t('u.yearsAgoNoValue', { n, range: period(c.start, c.end, 'iso') }) : t('u.yearsAgoMissing', { n, reason: t('u.yoyReason.' + c.reason) }); },
+        cellNote: i => { const c = refOf(rows[i], n); return c?.start ? period(c.start, c.end, 'iso') : null; } })),
     ] : stacked ? billCostSeries(rows.map(r => ({ ...r.bill, total: r.amount ?? 0, items: (r.bill.items || []).filter(i => info.items.includes(i.key)) })))
       .map(s => ({ ...s, name: t('item.' + s.key), color: ITEM_COLOR[s.key] || info.color }))
       : [{ key, name: t('u.' + key), color: info.color, values: rows.map(r => r[field]) }];
     columnChart(el, { title, labels: rows.map(r => r.bill.statementDate.slice(0, 7).replace('-', '/')),
-      longLabels: rows.map(r => {
-        const ref = comparisons?.get(r.bill.id);
-        return `${date(r.bill.statementDate, 'iso')} · ${r.start ? period(r.start, r.end, 'iso') : t('u.unknownPeriod')}`
-          + (daily ? ` · ${ref ? t('u.referencePeriod') + ' ' + period(ref.start, ref.end, 'iso') : t('u.yoyMissing')}` : '');
-      }),
-      series, stacked, visibleCount: 12, billHelp: true, totalLabel: t('viz.total'),
+      longLabels: rows.map(r => `${date(r.bill.statementDate, 'iso')} · ${r.start ? period(r.start, r.end, 'iso') : t('u.unknownPeriod')}`),
+      series, stacked, visibleCount: 12, minBarWidth: daily ? 4 : 0, billHelp: true, totalLabel: t('viz.total'),
       tableLabel: t('viz.table'), xName: t('field.statementDate'), format, tickFormat, height: 240,
       onSelect: i => ctx.nav('bill/' + encodeURIComponent(rows[i].bill.id)) });
     return el;
@@ -71,17 +85,12 @@ export function render(root, ctx) {
       v => num(v, daily ? 2 : v % 1 ? 1 : 0) + ' ' + info.unit + (daily ? t('u.perDaySuffix') : ''), v => num(v, daily && Math.abs(v) < 10 ? 2 : 0)) : null,
     chart('amount', daily ? t('u.dailyCostChart', { name: t('u.' + key) }) : key === 'electricity' ? t('u.electricityCostChart') : t('u.costChart', { name: t('u.' + key) }),
       v => money(v) + (daily ? t('u.perDaySuffix') : ''), v => money(v, { whole: v === 0 || Math.abs(v) >= 10 }))));
-  if (daily) {
-    const ref = comparisons.get(last.bill.id);
-    root.append(h('p.yoy-summary', null, ref ? [t('u.latestYoy') + ' · ',
-      info.unit ? t('u.dailyUsageLabel') + ' ' + pct(ref.usageChange) + ' · ' : '', t('u.dailyCost') + ' ' + pct(ref.costChange),
-      h('span', null, t('u.referencePeriod') + ' ' + period(ref.start, ref.end, 'iso'))] : t('u.yoyMissing')),
-    h('p.note', null, t('u.dailyMethod')));
-  }
+  if (daily) root.append(latestComparison(last, comparisons.get(last.bill.id), info));
   root.append(h('p.note', null, t('u.chartNote')));
   const guide = fieldGuide(info.items || ['internet', 'taxes', 'partial_charges', 'account_charges']);
   guide.append(h('p.small.muted', null, t('u.dataNote', { mode: t('u.metric.daily') })));
   root.append(guide);
+  if (key === 'electricity') { const usage = electricityUsageSection(ctx, all); if (usage) root.append(usage); }
   root.append(h('section.card', null, h('h2.section-h', null, t('u.history', { name: t('u.' + key) })),
     h('p.note.history-count', null, t('u.allHistory', { n: all.length, from: date(all[0].bill.statementDate, 'iso'), to: date(all.at(-1).bill.statementDate, 'iso') })),
     h('div.table-scroll', null, h('table.data-table.utility-history', null,
@@ -91,4 +100,25 @@ export function render(root, ctx) {
         h('td.date-cell', null, date(r.start, 'iso')), h('td.date-cell', null, date(r.end, 'iso')), h('td', null, D.providers[r.bill.providerId]?.name),
         info.unit ? h('td.num', null, r.usage == null ? '—' : num(r.usage, r.usage % 1 ? 1 : 0) + ' ' + info.unit) : null,
         h('td.num', null, money(r.amount)))))))));
+}
+
+// 往年颜色：同一灰色由深到浅共 7 级（styles.css）；8 年以上沿用最浅一级，靠图例、提示框和表格里的年份区分
+const yearColor = n => `var(--viz-year-${Math.min(n, 7)})`;
+
+/** 最新账单和每一个往年同期：参考服务期、日均用量、日均费用、本期相对各年的变化；不能比较的年份写明原因 */
+function latestComparison(last, refs, info) {
+  const unit = info.unit, usage = v => (v == null ? '—' : num(v, Math.abs(v) < 10 ? 2 : 1) + ' ' + unit + t('u.perDaySuffix'));
+  const cost = v => (v == null ? '—' : money(v) + t('u.perDaySuffix'));
+  const cols = [t('u.yoyYear'), t('u.servicePeriod'), t('cmp.days'), ...(unit ? [t('u.dailyUsageLabel')] : []), t('u.dailyCost'), ...(unit ? [t('u.usageChange')] : []), t('u.costChange')];
+  const row = (label, start, end, days, cells, cls = '') => h('tr' + cls, null, h('th', { scope: 'row' }, label), h('td.date-cell', null, start ? period(start, end, 'iso') : '—'), h('td.num', null, days ?? '—'), cells);
+  return h('section.card.yoy-card', null, h('h2.section-h', null, t('u.latestYoy')),
+    refs.length ? h('div.table-scroll', null, h('table.data-table.yoy-table', null,
+      h('thead', null, h('tr', null, cols.map((c, i) => h('th' + (i >= 2 ? '.num' : ''), { scope: 'col' }, c)))),
+      h('tbody', null,
+        row(t('u.dailyRecorded'), last.start, last.end, last.days, [unit ? h('td.num', null, usage(last.usagePerDay)) : null, h('td.num', null, cost(last.perDay)),
+          unit ? h('td.num.muted', null, '—') : null, h('td.num.muted', null, '—')], '.current'),
+        refs.map(c => row(t('u.yearsAgo', { n: c.years }), c.start, c.end, c.days, c.ok
+          ? [unit ? h('td.num', null, usage(c.usagePerDay)) : null, h('td.num', null, cost(c.perDay)), unit ? h('td.num', null, pct(c.usageChange)) : null, h('td.num', null, pct(c.costChange))]
+          : h('td.muted', { colspan: unit ? 4 : 2 }, t('u.yoyNotComparable', { reason: t('u.yoyReason.' + c.reason) }))))))) : h('p.note', null, t('u.yoyMissing')),
+    h('p.note', null, t('u.dailyMethod')));
 }

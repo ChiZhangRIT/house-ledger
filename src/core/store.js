@@ -4,8 +4,9 @@
 import { isISODate } from './dates.js';
 import { rentTrackingStart } from './rentPeriods.js';
 import { isHousingPayment, allocationError } from './payments.js';
+import { validChunk, validSeries, mergeChunk, mergeSeries } from './usage.js';
 
-export const COLLECTIONS = ['providers', 'residents', 'bills', 'payments', 'rents', 'adjustments', 'exports', 'dismissals', 'comments', 'servicePeriods'];
+export const COLLECTIONS = ['providers', 'residents', 'bills', 'payments', 'rents', 'adjustments', 'exports', 'dismissals', 'comments', 'servicePeriods', 'usageIntervals', 'usageSeries'];
 // 不认识的集合（以后的版本新加的）也原样保留、照样合并，旧版 app 同步时不会把它们弄丢
 const collectionsOf = (...states) => [...new Set([...COLLECTIONS, ...states.flatMap(s => Object.keys((s && s.data) || {}))])].filter(c => safeKey(c));
 const own = (o, k) => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
@@ -57,6 +58,8 @@ const VALIDATE = {
   rents: r => (typeof r.residentId === 'string' && ((typeof r.periodStart === 'string' && /^\d{4}-\d{2}/.test(r.periodStart)) || ISO(r.legacyDate) || ISO(r.dueDate) || ISO(r.paidDate)) ? { ...r, amount: amount(r.amount) ? r.amount : null, receivedAmount: amount(r.receivedAmount) && r.receivedAmount >= 0 ? r.receivedAmount : null } : null),
   adjustments: r => (typeof r.residentId === 'string' && MONTH(r.collectPeriod) && amount(r.amount) ? r : null),
   comments: r => Array.isArray(r.comments) ? r : null,
+  usageIntervals: validChunk,
+  usageSeries: validSeries,
 };
 
 /** 读入本地、云端或导入的数据时的整理：丢掉格式不对的记录，补齐缺的集合 */
@@ -87,6 +90,9 @@ function pick(a, b) {
   if ((b.updatedAt || 0) !== (a.updatedAt || 0)) return (b.updatedAt || 0) > (a.updatedAt || 0) ? b : a;
   return canon(b) > canon(a) ? b : a;
 }
+// 用电明细逐段合并（见 core/usage.js）；修改时间相同时按内容排好先后，两台设备合并的结果一样
+const ordered = merge => (a, b) => (a && b && (a.updatedAt || 0) === (b.updatedAt || 0) && canon(a) > canon(b) ? merge(b, a) : merge(a, b));
+const MERGE = { usageIntervals: ordered(mergeChunk), usageSeries: ordered(mergeSeries) };
 
 /** 两份数据逐条合并 */
 export function mergeStates(a, b) {
@@ -94,7 +100,8 @@ export function mergeStates(a, b) {
   for (const c of collectionsOf(a, b)) {
     out.data[c] = out.data[c] || {};
     const ids = new Set([...Object.keys(own(a.data, c) || {}), ...Object.keys(own(b.data, c) || {})]);
-    for (const id of ids) if (safeKey(id)) out.data[c][id] = pick(own(own(a.data, c), id), own(own(b.data, c), id));
+    const merge = MERGE[c] || pick;
+    for (const id of ids) if (safeKey(id)) out.data[c][id] = merge(own(own(a.data, c), id), own(own(b.data, c), id));
   }
   const keys = new Set([...Object.keys(a.settings), ...Object.keys(b.settings), ...Object.keys(a.settingsAt), ...Object.keys(b.settingsAt)]);
   for (const k of keys) {

@@ -8,6 +8,8 @@
   --c-electricity: #2a78d6; --c-gas: #eb6834; --c-water: #1baf7a; --c-internet: #4a3aa7;
   --c-generation: #eda100; --c-garbage: #e34948; --c-sewer: #008300;
   --viz-accent: #0f6e6e; --viz-muted: #b9b6ad; --viz-grid: #e1e0d9; --viz-base: #b9b6ad;
+  /* 往年同期：同一色相由深到浅，前 1 年最深（dataviz 顺序色阶校验通过：单调、相邻 ΔL ≥ 0.06、最浅一级与底色对比 ≥ 2:1） */
+  --viz-year-1: #302e2a; --viz-year-2: #45423c; --viz-year-3: #5a5751; --viz-year-4: #706c65; --viz-year-5: #86827a; --viz-year-6: #9c988f; --viz-year-7: #b1ada4;
   --radius: 12px; --radius-s: 8px;
   --shadow: 0 1px 2px rgba(30, 28, 24, .06), 0 2px 8px rgba(30, 28, 24, .05);
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", "Microsoft YaHei", sans-serif;
@@ -22,6 +24,7 @@
   --c-electricity: #3987e5; --c-gas: #d95926; --c-water: #199e70; --c-internet: #9085e9;
   --c-generation: #c98500; --c-garbage: #e66767; --c-sewer: #2f9a2f;
   --viz-accent: #4fb3b3; --viz-muted: #5b5a55; --viz-grid: #2c2c2a; --viz-base: #5b5a55;
+  --viz-year-1: #e4e1d8; --viz-year-2: #cbc8bf; --viz-year-3: #b2afa6; --viz-year-4: #99958d; --viz-year-5: #817e76; --viz-year-6: #6b6861; --viz-year-7: #5a5751;
   --shadow: 0 1px 2px rgba(0, 0, 0, .4);
   color-scheme: dark;
 }
@@ -550,8 +553,13 @@ body.dragging::after { content: attr(data-drop); position: fixed; inset: 0; z-in
 .utility-history td.date-cell { font-weight: 400; }
 .utility-stats .stat-sub { align-items: flex-start; flex-direction: column; }
 .chart-controls { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-.yoy-summary { margin: 0; color: var(--ink-2); font-size: 13px; }
-.yoy-summary > span { display: block; margin-top: 4px; }
+.year-toggles { display: flex; flex-wrap: wrap; gap: 6px; }
+.year-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 3px 10px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--surface); color: var(--ink-2); font-size: 13px; cursor: pointer; }
+.year-toggle[aria-pressed="true"] { color: var(--ink); border-color: var(--ink-3); }
+.year-toggle[aria-pressed="false"] .viz-key { background: none; box-shadow: inset 0 0 0 1.5px var(--k); }
+.yoy-table .current th, .yoy-table .current td { font-weight: 600; }
+.yoy-table th, .yoy-table .date-cell { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.yoy-table td[colspan] { white-space: normal; }
 .bill-document, .pdf-batch { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .pdf-pages { min-height: 120px; }
 .pdf-pages canvas { display: block; width: 100%; height: auto; }
@@ -590,3 +598,30 @@ body.dragging::after { content: attr(data-drop); position: fixed; inset: 0; z-in
   .rent-transaction > .num { grid-row: 1; grid-column: 2; }
   .rent-transaction > button { grid-column: 2; }
 }
+.viz-part.partial .viz-bar { opacity: .42; }
+.viz-line.dashed { stroke-dasharray: 5 4; }
+.viz-key.line.dashed { background: linear-gradient(90deg, var(--k) 0 4px, transparent 4px 6px, var(--k) 6px 10px, transparent 10px 12px, var(--k) 12px); }
+.viz-unit { font-weight: 650; fill: var(--ink-2); }
+/* 用电明细 */
+.usage-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.usage-total { margin: 12px 0 0; font-variant-numeric: tabular-nums; }
+.usage-day { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.usage-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.usage-date { width: auto; flex: 0 1 170px; min-height: 32px; padding: 3px 8px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-variant-numeric: tabular-nums; }
+.usage-day-note { margin: 8px 0 0; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.usage-chart { margin-top: 10px; }
+.usage-periods, .usage-raw { margin-top: 12px; }
+.usage-periods summary, .usage-raw summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.usage-periods .data-table td { vertical-align: middle; }
+.usage-raw .table-scroll { max-height: 320px; overflow: auto; }
+.empty-inline { margin: 10px 0; }
+@media (max-width: 719px) {
+  .usage-controls .usage-date { flex: 1 1 130px; min-width: 0; }
+  .usage-periods .data-table td.small { min-width: 200px; }
+}
+/* PG&E 连接 */
+.pge-actions { margin-top: 10px; }
+.pge-actions .note { margin-top: 6px; }
+.pge-status { color: var(--ink-2); }
+.pge-steps { margin: 8px 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; }
+.pge-bookmarklet { cursor: grab; border-style: dashed; }

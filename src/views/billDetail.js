@@ -10,6 +10,8 @@ import { billNotes, fieldGuide } from './notes.js';
 import { providerHistory } from './providerHistory.js';
 import { billDocument } from './documents.js';
 import { openResident } from './residents.js';
+import { billUsageCard } from './usage.js';
+import { utilityRows } from '../core/utilities.js';
 
 export function render(root, ctx, [id]) {
   const b = Object.prototype.hasOwnProperty.call(ctx.S.data.bills, id) ? ctx.S.data.bills[id] : null;
@@ -66,6 +68,10 @@ export function render(root, ctx, [id]) {
       h('p.note', null, t('bill.rateNote'))));
   }
 
+  if (p.category === 'energy') {
+    const row = utilityRows([b], D.providers, 'electricity', ctx.S.data.servicePeriods)[0];
+    const usage = row && billUsageCard(ctx, b, row); if (usage) root.append(usage);
+  }
   const history = providerHistory(ctx, b.providerId); if (history) root.append(history);
   root.append(h('details.card', null, h('summary', null, t('bill.compare')), compareTable(b, ctx)));
   root.append(h('details.card', null, h('summary', null, t('rent.legacyRules')), splitTable(b, ctx, { onResident: resident => openResident(ctx, resident) }),

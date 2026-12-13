@@ -2,6 +2,9 @@
 *.pdf
 *.numbers
 *.csv
+# 浏览器录的网络请求（HAR，含 Cookie / 令牌）和 PG&E 下载的用量 ZIP 也是私人数据
+*.har
+*.zip
 *.xlsx
 private/
 *.private.json

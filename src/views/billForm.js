@@ -7,6 +7,7 @@ import { billStats, compareBill, billShares, billDays } from '../core/analytics.
 import { overlapDays, addDays, isISODate } from '../core/dates.js';
 import { newId } from '../core/store.js';
 import { KNOWN_PROVIDERS, ITEM_PRESETS, USAGE_PRESETS, USAGE_UNITS } from '../core/providers.js';
+import { utilityRows } from '../core/utilities.js';
 import { parseAmount } from '../ui/parse.js';
 import { splitTable, checkList, explainLine } from './parts.js';
 import { itemLabel } from './billDetail.js';
@@ -283,6 +284,8 @@ export function openBillForm(ctx, o) {
     }
     saved = ctx.put('bills', rec);
     done = true;
+    // 新保存的 PG&E 账单：已经连着 PG&E 页面时顺便取这一期的用电明细
+    if (provider.category === 'energy') { const row = utilityRows([saved], ctx.S.data.providers, 'electricity', ctx.S.data.servicePeriods)[0]; if (row && ctx.pge) ctx.pge.billSaved(row); }
     sheet.close();
     const n = Object.keys(billShares(saved, provider, ctx.D.residents).shares).length;
     ctx.toast(pdfFailed ? t('pdf.billSavedWithout') : o.existing ? t('form.savedEdit') : t('form.saved', { provider: provider.name, period: period(saved.periodStart, saved.periodEnd), n }), {

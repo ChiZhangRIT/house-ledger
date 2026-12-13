@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用电明细预览（合成数据）</title>
+<link rel="stylesheet" href="../styles.css">
+<main id="main" style="max-width:960px;margin:24px auto;padding:0 16px">
+  <h1>用电明细预览</h1>
+  <p class="note">只用合成数据渲染账单详情和电力页面的用电明细，不读取或修改账本。参数：?lang=en|zh-Hant-TW、theme=dark、day=YYYY-MM-DD、compare=YYYY-MM-DD、res=900（15 分钟读数）、notemp=1。</p>
+  <div id="bill"></div>
+  <div id="page" style="margin-top:16px"></div>
+</main>
+<script type="module">
+import { setLang } from '../src/i18n.js';
+import { blankState, stamp } from '../src/core/store.js';
+import { ingest, dayStart } from '../src/core/usage.js';
+import { utilityRows } from '../src/core/utilities.js';
+import { billUsageCard, electricityUsageSection } from '../src/views/usage.js';
+import { createPge, pgeSettings } from '../src/views/pge.js';
+
+const q = new URLSearchParams(location.search), H = 3600;
+setLang(q.get('lang') || 'zh-Hans');
+document.documentElement.dataset.theme = q.get('theme') === 'dark' ? 'dark' : 'light';
+const S = blankState();
+S.data.providers.p_pge = { id: 'p_pge', name: 'PG&E', category: 'energy', updatedAt: 1 };
+const bill = (id, statementDate, periodStart, periodEnd, kwh) => ({ id, providerId: 'p_pge', statementDate, periodStart, periodEnd, endInclusive: true, total: 100,
+  items: [{ key: 'electric_delivery', amount: 60 }], usage: [{ key: 'electricity', amount: kwh, unit: 'kWh' }], updatedAt: 1 });
+for (const b of [bill('b1', '2026-10-20', '2026-09-16', '2026-10-15', 400), bill('b2', '2026-11-19', '2026-10-16', '2026-11-16', 420)]) S.data.bills[b.id] = b;
+// 合成读数：早晚两个高峰；11 月 3 日 5 点缺读数，11 月 4 日 8 点为估算；11 月 14 日起尚未发布
+const res = Number(q.get('res')) || H, a = dayStart('2026-09-16'), end = dayStart('2026-11-14'), readings = [], temps = [];
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+for (let s = a; s < end; s += res) {
+  const hr = new Date((s - 8 * H) * 1000).getUTCHours() + new Date((s - 8 * H) * 1000).getUTCMinutes() / 60;
+  if (s >= dayStart('2026-11-03') + 5 * H && s < dayStart('2026-11-03') + 6 * H) continue;
+  const kwh = (0.25 + 0.6 * Math.exp(-((hr - 8) ** 2) / 3) + 0.9 * Math.exp(-((hr - 19) ** 2) / 5) + rnd() * 0.15) * res / H;
+  readings.push({ start: s, end: s + res, value: Math.round(kwh * 1000) / 1000, estimated: s === dayStart('2026-11-04') + 8 * H });
+}
+for (let s = a; s < end; s += H) {
+  const hr = new Date((s - 8 * H) * 1000).getUTCHours();
+  temps.push({ start: s, end: s + H, value: Math.round((58 + 9 * Math.sin((hr - 9) / 24 * 2 * Math.PI) + rnd() * 2) * 10) / 10 });
+}
+const series = [{ kind: 'kwh', from: dayStart('2026-09-20'), through: end, ranges: [[dayStart('2026-09-01'), dayStart('2026-11-17')]], readings }];
+if (!q.get('notemp')) series.push({ kind: 'temp', unit: '°F', source: { name: '合成温度', utility: false, detail: '仅用于预览。' }, readings: temps });
+const { puts } = ingest(S, { providerId: 'p_pge', at: Date.now(), source: { name: 'PG&E', via: 'preview' }, series });
+for (const [c, rec] of puts) S.data[c][rec.id] = stamp(rec, S.data[c][rec.id]);
+const ctx = { S, quietly: f => f(), batch: f => f(), put: (c, r) => { S.data[c][r.id] = stamp(r, S.data[c][r.id]); }, render: () => {} }, rows = utilityRows(Object.values(S.data.bills), S.data.providers, 'electricity', {});
+ctx.pge = createPge(ctx);   // 预览里不会真的连 PG&E：只显示按钮和说明
+const card = billUsageCard(ctx, S.data.bills.b2, rows.find(r => r.bill.id === 'b2'));
+document.getElementById('bill').append(card);
+document.getElementById('page').append(electricityUsageSection(ctx, rows));
+document.getElementById('page').append(Object.assign(document.createElement('section'), { className: 'card' }));
+document.getElementById('page').lastChild.append(pgeSettings(ctx));
+const pick = (input, v) => { if (!v) return; input.value = v; input.dispatchEvent(new Event('change')); };
+pick(card.querySelector('input[type=date]'), q.get('day'));
+if (q.get('compare')) { [...card.querySelectorAll('button')].find(b => b.classList.contains('link-btn'))?.click(); pick(card.querySelectorAll('input[type=date]')[1], q.get('compare')); }
+document.body.dataset.ready = '1';
+</script>

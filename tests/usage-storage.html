@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用电明细存储检查（合成数据）</title>
+<link rel="stylesheet" href="../styles.css">
+<main style="max-width:800px;margin:24px auto;padding:0 16px">
+  <h1>用电明细存储检查</h1>
+  <p>生成三年 15 分钟用电和逐小时温度的合成读数，写入单独的测试数据库 <code>house-ledger-usage-check</code>，再读回、比较、清除；不读取或修改账本和真实明细。</p>
+  <button class="btn primary" id="run" type="button">运行检查</button>
+  <p id="result" role="status">尚未运行</p>
+  <ol id="log"></ol>
+</main>
+<script type="module">
+import { useDatabase, saveUsage, loadUsage, clearUsage, usageChanges, withoutUsage } from '../src/core/usageStore.js';
+import { mergeReadings, dayStart } from '../src/core/usage.js';
+import { blankState, stamp, canon, normalizeState } from '../src/core/store.js';
+
+const log = (msg) => { const li = document.createElement('li'); li.textContent = msg; document.getElementById('log').append(li); };
+async function run() {
+  useDatabase('house-ledger-usage-check');
+  const S = blankState(), a = dayStart('2023-12-01'), b = dayStart('2026-12-01'), kwh = [], temp = [];
+  for (let s = a; s < b; s += 900) kwh.push({ start: s, end: s + 900, value: Math.round(Math.random() * 400) / 1000 });
+  for (let s = a; s < b; s += 3600) temp.push({ start: s, end: s + 3600, value: Math.round(500 + Math.random() * 300) / 10 });
+  for (const batch of [{ kind: 'kwh', readings: kwh }, { kind: 'temp', readings: temp }])
+    for (const r of mergeReadings(S.data.usageIntervals, { providerId: 'p_pge', ...batch }).records) S.data.usageIntervals[r.id] = stamp(r, null);
+  const full = JSON.stringify(S), rest = JSON.stringify(withoutUsage(S));
+  log(`合成数据 ${Object.keys(S.data.usageIntervals).length} 块；整份 JSON ${(full.length / 1e6).toFixed(2)} MB，去掉明细后存 localStorage 的部分 ${(rest.length / 1e3).toFixed(1)} KB`);
+  await clearUsage();
+  let t = performance.now();
+  await saveUsage(usageChanges(new Map(), S));
+  log(`写入 IndexedDB ${(performance.now() - t).toFixed(0)} ms`);
+  t = performance.now();
+  const back = await loadUsage();
+  log(`读回 ${(performance.now() - t).toFixed(0)} ms`);
+  const again = normalizeState({ data: back });
+  if (canon(again.data.usageIntervals) !== canon(normalizeState(S).data.usageIntervals)) throw new Error('读回的数据与写入的不一致');
+  log('读回的数据与写入的一致');
+  const saved = new Map(Object.values(again.data.usageIntervals).map(r => ['usageIntervals/' + r.id, r]));
+  if (usageChanges(saved, again).length) throw new Error('没有修改时不应重写');
+  log('没有修改的记录不重写');
+  await clearUsage();
+  const empty = await loadUsage();
+  if (Object.keys(empty.usageIntervals).length) throw new Error('清除后仍有数据');
+  log('清除后为空');
+}
+document.getElementById('run').onclick = () => run().then(() => { document.getElementById('result').textContent = '✓ 全部通过'; }, e => { document.getElementById('result').textContent = '✗ ' + e.message; }).finally(() => { document.body.dataset.ready = '1'; });
+if (new URLSearchParams(location.search).has('auto')) document.getElementById('run').click();
+</script>

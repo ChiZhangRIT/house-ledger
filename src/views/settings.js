@@ -7,6 +7,8 @@ import { SyncError, syncCode, parseSyncCode, validTokenExp, tokenDaysLeft, token
 import { SPLIT_CATEGORIES } from '../core/providers.js';
 import { batchDocuments } from './documents.js';
 import { clearBillPdfs } from '../core/documents.js';
+import { clearUsage } from '../core/usageStore.js';
+import { pgeSettings } from './pge.js';
 import { openDeleted } from './deleted.js';
 
 export function render(root, ctx) {
@@ -43,7 +45,8 @@ export function render(root, ctx) {
         h('td', null, h('input', { type: 'checkbox', 'aria-label': t('set.active'), checked: p.active !== false, onchange: e => putQuiet({ ...cur(p), active: e.target.checked }) }))))))),
     h('p.note', null, t('set.convHint')),
     h('button.link-btn', { type: 'button', onclick: () => addProvider(ctx) }, '＋ ' + t('set.addProvider'))),
-    section(t('set.documents'), batchDocuments(ctx)));
+    section(t('set.documents'), batchDocuments(ctx)),
+    section(t('pge.title'), pgeSettings(ctx)));
 
   // 同步
   const s = ctx.L.sync;
@@ -175,6 +178,7 @@ export async function importFile(ctx, file) {
       changedSettings.length ? h('div.check.warn', null, h('span.check-icon', { 'aria-hidden': 'true' }, '⚠'),
         h('div', null, t('imp.settingsChange'), h('ul.small', null, changedSettings.map(k => h('li', null, (SETTING_LABEL[k] ? t(SETTING_LABEL[k]) : k) + t('p.colon') + fmtSetting(ctx.S.settings[k]) + ' → ' + fmtSetting(merged.settings[k])))))) : null,
       d.kind === 'source-notes' ? h('p', null, t('notes.importCount', { n: n('comments'), periods: n('servicePeriods') })) : null,
+      n('usageIntervals') ? h('p', null, t('ud.importCount', { n: n('usageIntervals') })) : null,
       h('p.note', null, t('imp.mergeNote')), ctx.L.sync ? h('p.note', null, t('imp.syncNote')) : null),
     foot: [h('span.sp'), h('button.btn', { type: 'button', onclick: () => sheet.close() }, t('cancel')),
       h('button.btn.primary', { type: 'button', onclick: () => { const before = canon(ctx.S); ctx.mergeIn(st); sheet.close(); toast(canon(ctx.S) === before ? t('imp.nothing') : t('imp.done')); ctx.nav('overview'); } }, t('imp.go'))],
@@ -184,6 +188,7 @@ export async function importFile(ctx, file) {
 async function clearDevice(ctx) {
   if (!(await confirmDialog({ message: ctx.L.sync ? t('set.clearConfirmSync') : t('set.clearConfirm'), confirmLabel: t('set.clear'), danger: true }))) return;
   try { await clearBillPdfs(); } catch (e) { toast(t('pdf.clearFail')); return; }
+  try { await clearUsage(); } catch (e) { toast(t('ud.clearFail')); return; }
   localStorage.removeItem('hl.state');
   localStorage.removeItem('hl.local');
   location.reload();

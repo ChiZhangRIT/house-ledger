@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>往年同期对比预览（合成数据）</title>
+<link rel="stylesheet" href="../styles.css">
+<main id="main" class="main" style="max-width:1080px;margin:24px auto;padding:0 16px">
+  <h1>往年同期对比预览</h1>
+  <p class="note">只用合成账单渲染账单页面，不读取或修改账本。参数：?utility=electricity|gas|water|sewer|garbage|internet、metric=total、lang=en|zh-Hant-TW、theme=dark、hide=2,3。2024 年 3 月电力缺一期（前 2 年同期那几张账单不可比较）。</p>
+  <div id="view" class="view view-bills"></div>
+</main>
+<script type="module">
+import { setLang } from '../src/i18n.js';
+import { render } from '../src/views/bills.js';
+import { blankState } from '../src/core/store.js';
+
+const q = new URLSearchParams(location.search);
+setLang(q.get('lang') || 'zh-Hans');
+document.documentElement.dataset.theme = q.get('theme') === 'dark' ? 'dark' : 'light';
+const iso = ms => new Date(ms).toISOString().slice(0, 10), DAY = 864e5;
+const bills = [];
+// PG&E：2022-07 起每月 16 日到次月 15 日（含结束日）；市政：两个月一期；网络：每月 1 日
+for (let i = 0; i < 53; i++) {
+  const s = Date.UTC(2022, 6 + i, 16), e = Date.UTC(2022, 7 + i, 15), days = (e - s) / DAY + 1, m = new Date(s).getUTCMonth(), season = 1 + 0.5 * Math.cos((m - 0.5) / 12 * 2 * Math.PI), year = new Date(s).getUTCFullYear() - 2022;
+  if (iso(s) === '2024-03-16') continue;
+  bills.push({ id: 'pge' + i, providerId: 'p_pge', statementDate: iso(e + 3 * DAY), periodStart: iso(s), periodEnd: iso(e), endInclusive: true, total: 0,
+    items: [{ key: 'electric_delivery', amount: Math.round(days * 3.1 * season * (1 + 0.06 * year)) }, { key: 'electric_generation', amount: Math.round(days * 1.4 * season) }, { key: 'gas', amount: Math.round(days * 1.2 * season * season) }],
+    usage: [{ key: 'electricity', amount: Math.round(days * 11 * season), unit: 'kWh' }, { key: 'gas', amount: Math.round(days * 0.9 * season * season * 10) / 10, unit: 'therm' }] });
+  bills.at(-1).total = bills.at(-1).items.reduce((a, x) => a + x.amount, 0);
+}
+for (let i = 0; i < 27; i++) {
+  const s = Date.UTC(2022, 6 + 2 * i, 20), e = Date.UTC(2022, 8 + 2 * i, 18), days = (e - s) / DAY;
+  bills.push({ id: 'sv' + i, providerId: 'p_sunnyvale', statementDate: iso(e + 4 * DAY), periodStart: iso(s), periodEnd: iso(e), total: 0,
+    items: [{ key: 'water', amount: Math.round(days * 1.6) }, { key: 'sewer', amount: Math.round(days * 1.9) }, { key: 'garbage', amount: Math.round(days * 1.3) }], usage: [{ key: 'water', amount: Math.round(days * 0.21), unit: 'CCF' }],
+    itemPeriods: { sewer: { periodStart: iso(s - 5 * DAY), periodEnd: iso(e - 5 * DAY) }, garbage: { periodStart: iso(s - 5 * DAY), periodEnd: iso(e - 5 * DAY) } } });
+  bills.at(-1).total = bills.at(-1).items.reduce((a, x) => a + x.amount, 0);
+}
+for (let i = 0; i < 53; i++) {
+  const s = Date.UTC(2022, 6 + i, 1), e = Date.UTC(2022, 7 + i, 0);
+  bills.push({ id: 'att' + i, providerId: 'p_att', statementDate: iso(s), periodStart: iso(s), periodEnd: iso(e), endInclusive: true, total: 70 + (i > 30 ? 10 : 0), items: [{ key: 'internet', amount: 70 + (i > 30 ? 10 : 0) }], usage: [] });
+}
+bills.sort((a, b) => (a.statementDate < b.statementDate ? 1 : -1));
+const providers = { p_pge: { id: 'p_pge', name: 'PG&E', category: 'energy' }, p_sunnyvale: { id: 'p_sunnyvale', name: 'City of Sunnyvale', category: 'water' }, p_att: { id: 'p_att', name: 'AT&T Fiber', category: 'internet' } };
+const S = blankState(); S.data.providers = providers;
+const root = document.getElementById('view');
+const ctx = { S, D: { bills, providers }, L: { prefs: { utility: q.get('utility') || 'electricity', utilityMetric: q.get('metric') || 'daily', yoyHidden: { [q.get('utility') || 'electricity']: (q.get('hide') || '').split(',').filter(Boolean).map(Number) } } },
+  setPref: (k, v) => { ctx.L.prefs[k] = v; }, render: () => { root.replaceChildren(); render(root, ctx); }, nav: () => {}, openAdd: () => {} };
+render(root, ctx);
+document.body.dataset.ready = '1';
+</script>
