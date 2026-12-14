@@ -63,7 +63,7 @@
 
 **连接 PG&E**（2026-12-13 用登录后录的 HAR 核实；真实获取验收见下）：PG&E 没有给网页 App 直接调用的接口。用量页面用的是 Opower：令牌来自 `myaccount.pge.com/myaccount/apex/MyAcct_VF_BillInsights_OpowerDataBrowser`（要 PG&E 登录，30 分钟有效），数据来自 `pge.opower.com/ei/edge/apis/dsm-graphql-v1/cws/graphql`（用电 `WDB_GetUsageReadsForDayAndHourWithIntervalReads`、温度 `WDB_GetWeather`、可取范围 `WDB_GetMetadata`），跨域只允许 `https://myaccount.pge.com`。所以请求由书签小程序「House Ledger ⇄ PG&E」在已登录的 PG&E 页面里发出（`src/core/pgeBookmarklet.js`），House Ledger 通过 `postMessage` 接收只读接口响应，临时解析账户和服务标识，账本只保存读数、日期范围和来源（`src/core/pge.js`、`src/core/pgeLink.js`、`src/views/pge.js`）；令牌、Cookie、密码都留在 PG&E 页面，不进备份或同步。查询原文照抄页面（`src/core/pgeQueries.js`），改动前先用新的 HAR 核对。
 
-- 安装：设置 → 账单设置 → PG&E 用电明细，把书签拖到书签栏（iPhone / iPad 复制书签代码，新建书签后替换网址）。书签指向生成它的那个 House Ledger 网址，换了网址要重新装。
+- 安装：设置 → 账单设置 → PG&E 用电明细，把书签拖到书签栏（iPhone / iPad 复制书签代码，新建书签后替换网址）。书签指向生成它的那个 House Ledger 网址，换了网址要重新装。「添加到程序坞」或主屏幕的网页 App 没有书签栏，那里不显示获取按钮，只提示去 Safari 浏览器里打开同一网址、连上多设备同步后获取，明细再同步回网页 App。
 - 获取：账单详情「获取／更新这一期明细」、电力页面「补齐全部历史明细」「更新最近数据」会打开 PG&E 官方的 Opower 明细页面，登录后点书签，进度在 House Ledger 里显示；每取完一段就并入账本，中途关掉 PG&E 页面已取到的保留。连着 PG&E 页面时保存新的 PG&E 账单会顺便取这一期。不是自动同步：每次都要 PG&E 页面开着并点一次书签。
 - 书签须在 `/myaccount/apex/MyAcct_VF_BillInsights_OpowerDataBrowser` 页面运行：HAR 中主页面 `/myaccount/s/usageandconsumption-homepage` 的 meta CSP 未允许连接 `pge.opower.com`，不能因响应头里没有 `connect-src` 就判定没有限制。不需要禁用浏览器安全检查。
 - 在账户主页面误点书签时，新书签会先提示并切到官方明细图表；加载后再点一次书签。已安装的旧书签需要从本地新版设置页重新安装，网址来源不变。

@@ -1024,6 +1024,8 @@ export const zhTW = {
   'ud.err.closed': 'PG&E 頁面已關閉或換了頁面，沒有取完；已經取得的讀數都保留了。', 'ud.err.noPeer': '10 分鐘內沒有連上 PG&E 頁面：登入後在那一頁點書籤「House Ledger ⇄ PG&E」再試。',
   'ud.err.popup': '瀏覽器沒有開啟 PG&E 頁面（可能封鎖了彈出式視窗）。可以自行開啟 PG&E 用量頁面，登入後點書籤。', 'ud.err.server': 'PG&E 伺服器出錯，稍後再試；已儲存的明細沒有變動。',
   'ud.err.noElectric': '這個 PG&E 帳戶裡沒有找到電力服務。', 'ud.err.refused': '書籤拒絕了這個請求（只允許讀取用量的請求）。', 'ud.err.multipleAccounts': '這次登入的 PG&E 有多個帳戶，目前只支援一個帳戶，沒有取得。',
+  'pge.standalone': '現在用的是「加入 Dock」（或主畫面）的網頁 App：這個視窗和它開啟的 PG&E 視窗都沒有書籤列，沒辦法點書籤。請在 Safari 瀏覽器裡開啟同一個網址，在那裡連上多裝置同步、裝好書籤再取得；取得的明細會同步回這個 App。',
+  'pge.copyUrl': '複製 House Ledger 網址', 'pge.urlCopied': '已複製：在 Safari 瀏覽器的網址列貼上開啟。',
   'pge.title': 'PG&E 用電明細', 'pge.notConnected': '還沒連上 PG&E。點取得按鈕會開啟 PG&E 用量頁面，登入後在那一頁點書籤「{name}」。', 'pge.connected': '已連上 PG&E 頁面（這次開啟期間有效）。',
   'pge.waiting': '已開啟 PG&E 用量頁面：登入後在那一頁點書籤「{name}」。（還沒安裝書籤：設定 → 帳單設定 → PG&E 用電明細）', 'pge.account': '正在讀取 PG&E 帳戶和可取得的日期範圍…',
   'pge.progress': '正在取得：{done}/{total} 段', 'pge.done': '這次取得 {readings} 個用電讀數、{temps} 個溫度讀數（{windows} 段）。', 'pge.unavailable': '{date} 以前的明細 PG&E 不提供，已標為無法取得。', 'pge.busy': '正在取得 PG&E 明細，請等這一次完成。',
