@@ -162,7 +162,7 @@ function renderShell() {
       navIcon(n.icon), t('nav.' + n.id)))),
     h('div.side-foot', null, h('a.nav-item' + (cur === 'settings' ? '.on' : ''), { href: '#/settings', 'aria-current': cur === 'settings' ? 'page' : null }, navIcon(SETTINGS_ICON), t('nav.settings')), h('div.sync-status', null, syncBadge())),
   );
-  tabs.replaceChildren(...NAV.map(n => h('a.tab' + (cur === n.id ? '.on' : ''), { href: '#/' + n.id, 'aria-current': cur === n.id ? 'page' : null }, navIcon(n.icon), h('span', null, t('nav.' + n.id)))));
+  tabs.replaceChildren(...[...NAV, { id: 'settings', icon: SETTINGS_ICON }].map(n => h('a.tab' + (cur === n.id ? '.on' : ''), { href: '#/' + n.id, 'aria-current': cur === n.id ? 'page' : null }, navIcon(n.icon), h('span', null, t('nav.' + n.id)))));
 }
 
 function syncBadge() {
@@ -191,8 +191,7 @@ function render() {
   main.dataset.view = name + '/' + params.join('/');
   main.replaceChildren();
   const top = h('div.topbar', null, h('h1', null, name === 'bill' ? t('nav.bills') : name === 'person' ? t('nav.tenants') : t('nav.' + name)),
-    h('span.sp'), h('div', { id: 'topSync' }, syncBadge()),
-    h('a.icon-btn.top-more', { href: '#/settings', 'aria-label': t('nav.settings') }, '⚙'));
+    h('span.sp'), h('div', { id: 'topSync' }, syncBadge()));
   main.append(top);
   const body = h('div.view.view-' + name);
   main.append(body);
