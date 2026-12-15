@@ -93,6 +93,8 @@ function pick(a, b) {
 // 用电明细逐段合并（见 core/usage.js）；修改时间相同时按内容排好先后，两台设备合并的结果一样
 const ordered = merge => (a, b) => (a && b && (a.updatedAt || 0) === (b.updatedAt || 0) && canon(a) > canon(b) ? merge(b, a) : merge(a, b));
 const MERGE = { usageIntervals: ordered(mergeChunk), usageSeries: ordered(mergeSeries) };
+/** 本机存储和设备同步使用相同的逐条合并规则。 */
+export const mergeRecord = (collection, a, b) => (MERGE[collection] || pick)(a, b);
 
 /** 两份数据逐条合并 */
 export function mergeStates(a, b) {
@@ -100,8 +102,7 @@ export function mergeStates(a, b) {
   for (const c of collectionsOf(a, b)) {
     out.data[c] = out.data[c] || {};
     const ids = new Set([...Object.keys(own(a.data, c) || {}), ...Object.keys(own(b.data, c) || {})]);
-    const merge = MERGE[c] || pick;
-    for (const id of ids) if (safeKey(id)) out.data[c][id] = merge(own(own(a.data, c), id), own(own(b.data, c), id));
+    for (const id of ids) if (safeKey(id)) out.data[c][id] = mergeRecord(c, own(own(a.data, c), id), own(own(b.data, c), id));
   }
   const keys = new Set([...Object.keys(a.settings), ...Object.keys(b.settings), ...Object.keys(a.settingsAt), ...Object.keys(b.settingsAt)]);
   for (const k of keys) {
@@ -112,6 +113,16 @@ export function mergeStates(a, b) {
     if (ta || tb) out.settingsAt[k] = Math.max(ta, tb);
   }
   return out;
+}
+
+/** 旧窗口保存前先读另一窗口的最新账本；内容相同不再写，避免 storage 事件来回触发。 */
+export function saveStoredState(storage, key, state, incoming = null, toStored = s => s) {
+  let stored = null;
+  try { stored = JSON.parse(storage.getItem(key)); } catch (e) { /* 沿用本机读入时的容错 */ }
+  const merged = mergeStates(mergeStates(state, normalizeState(incoming)), normalizeState(stored));
+  const local = toStored(merged);
+  if (canon(local) !== canon(stored)) storage.setItem(key, JSON.stringify(local));
+  return merged;
 }
 
 /** 新的或修改过的记录：盖上修改时间（比旧的至少新 1 毫秒，避免同一毫秒内改两次分不出先后） */

@@ -14,7 +14,7 @@
 <script type="module">
 import { useDatabase, saveUsage, loadUsage, clearUsage, usageChanges, withoutUsage } from '../src/core/usageStore.js';
 import { mergeReadings, dayStart } from '../src/core/usage.js';
-import { blankState, stamp, canon, normalizeState } from '../src/core/store.js';
+import { blankState, stamp, canon, normalizeState, deletedRecord } from '../src/core/store.js';
 
 const log = (msg) => { const li = document.createElement('li'); li.textContent = msg; document.getElementById('log').append(li); };
 async function run() {
@@ -39,6 +39,21 @@ async function run() {
   const saved = new Map(Object.values(again.data.usageIntervals).map(r => ['usageIntervals/' + r.id, r]));
   if (usageChanges(saved, again).length) throw new Error('没有修改时不应重写');
   log('没有修改的记录不重写');
+  await clearUsage();
+  // 两个窗口各自拿着同一月份的不同读数，同时写入时必须在事务内合并。
+  const start = dayStart('2026-01-01');
+  const chunk = (offset, value, at) => stamp(mergeReadings({}, { providerId: 'test', kind: 'kwh', at,
+    readings: [{ start: start + offset, end: start + offset + 3600, value }] }).records[0], null, at);
+  const aChunk = chunk(0, 1, 10), bChunk = chunk(3600, 2, 20);
+  await Promise.all([saveUsage([{ c: 'usageIntervals', rec: aChunk }]), saveUsage([{ c: 'usageIntervals', rec: bChunk }])]);
+  const together = (await loadUsage()).usageIntervals[aChunk.id];
+  if (together.v[0] !== 1 || together.v[1] !== 2) throw new Error('并发写入丢失另一个窗口的用电读数');
+  const returned = await saveUsage([{ c: 'usageIntervals', rec: aChunk }]);
+  if (returned[0].rec.v[1] !== 2) throw new Error('保存结果未带回另一个窗口的读数');
+  await saveUsage([{ c: 'usageIntervals', rec: deletedRecord(together, 30) }]);
+  await saveUsage([{ c: 'usageIntervals', rec: aChunk }]);
+  if (!(await loadUsage()).usageIntervals[aChunk.id].deleted) throw new Error('旧窗口复活已删除的用电分块');
+  log('两个旧窗口并发写入同一月份，读数完整；旧快照不复活删除记录');
   await clearUsage();
   const empty = await loadUsage();
   if (Object.keys(empty.usageIntervals).length) throw new Error('清除后仍有数据');

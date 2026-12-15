@@ -9,6 +9,13 @@ export const SYNC_FILE = 'house-ledger.json';
 export const CODE_PREFIX = 'house-ledger-sync:';
 export const TOKEN_WARN_DAYS = 14;            // 令牌到期前两周开始提醒（四个 App 一样）
 
+/** 每次发请求或保存本机设置前核对共享连接；同一连接保留当前窗口自己的 sha / dirty。 */
+export function storedSyncConfig(storage, key, current) {
+  let stored;
+  try { stored = JSON.parse(storage.getItem(key))?.sync || null; } catch (e) { return current; }
+  return current?.repo === stored?.repo && current?.token === stored?.token ? current : stored;
+}
+
 // ---------- 同步码、令牌到期日 ----------
 /** 令牌到期日：<input type=date> 的值。键盘输入时年份会先变成 0002、0020……，这种不当成真的日期 */
 export const validTokenExp = s => isISODate(s) && s >= '2000-01-01' && s <= '2999-12-31';
@@ -58,6 +65,7 @@ export function fromB64(b64) {
 export class SyncError extends Error {
   constructor(code, vars = {}) { super(code); this.code = code; this.vars = vars; }
 }
+class SyncCancelled extends Error {}
 
 /**
  * @param {object} o
@@ -73,28 +81,44 @@ export function createSync(o) {
   const doFetch = o.fetch || ((...a) => fetch(...a));
   let chain = Promise.resolve();
   let verified = null;          // 这次打开 app 已经确认过是私有仓库的 repo 名
+  let generation = 0;
+  const requests = new Set();
+  const unchecked = () => {};
+  /** 停止或换连接：已排队的任务失效，正在等网络的请求立即中止。 */
+  function cancel() {
+    generation++;
+    for (const ctl of requests) ctl.abort();
+  }
 
   /** 仓库必须是私有的（visibility 为 private；企业版的 internal 也不行） */
-  async function ensurePrivate(cfg) {
+  async function ensurePrivate(cfg, check = unchecked) {
+    check();
     if (verified === cfg.repo) return;
-    const r = await gh(cfg, 'GET', `/repos/${cfg.repo}`);
+    const r = await gh(cfg, 'GET', `/repos/${cfg.repo}`, { check });
     if (!r.ok) throw httpError(r);
     const info = await r.json();
+    check();
     if (!(info.visibility ? info.visibility === 'private' : info.private)) throw new SyncError('public');
     verified = cfg.repo;
   }
 
-  async function gh(cfg, method, path, { body, etag, accept } = {}) {
+  async function gh(cfg, method, path, { body, etag, accept, check = unchecked } = {}) {
+    check();
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
+    requests.add(ctl);
     const headers = { Authorization: 'Bearer ' + cfg.token, Accept: accept || 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
     if (body) headers['Content-Type'] = 'application/json';
     if (etag) headers['If-None-Match'] = etag;
     try {
-      return await doFetch(GH_API + path, { method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', signal: ctl.signal });
+      const response = await doFetch(GH_API + path, { method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', signal: ctl.signal });
+      check();
+      return response;
     } catch (e) {
+      check();
       throw new SyncError('net');
     } finally {
       clearTimeout(timer);
+      requests.delete(ctl);
     }
   }
   const filePath = cfg => `/repos/${cfg.repo}/contents/${SYNC_FILE}`;
@@ -104,8 +128,8 @@ export function createSync(o) {
     return new SyncError('http', { status: r.status });
   }
 
-  async function pull(cfg) {
-    const r = await gh(cfg, 'GET', filePath(cfg), { etag: cfg.sha && cfg.etag });
+  async function pull(cfg, check) {
+    const r = await gh(cfg, 'GET', filePath(cfg), { etag: cfg.sha && cfg.etag, check });
     if (r.status === 304) return;
     if (r.status === 404) {                          // 云端还没有文件：第一次同步
       cfg.sha = cfg.etag = null;
@@ -114,13 +138,15 @@ export function createSync(o) {
     }
     if (!r.ok) throw httpError(r);
     const j = await r.json();
+    check();
     cfg.etag = r.headers.get('ETag');
     if (j.sha === cfg.sha) return;
     let text = j.encoding === 'base64' && j.content ? fromB64(j.content) : null;
     if (text == null) {                              // 超过 1MB 的文件要单独取原文
-      const raw = await gh(cfg, 'GET', filePath(cfg), { accept: 'application/vnd.github.raw+json' });
+      const raw = await gh(cfg, 'GET', filePath(cfg), { accept: 'application/vnd.github.raw+json', check });
       if (!raw.ok) throw httpError(raw);
       text = await raw.text();
+      check();
     }
     let d = null;
     try { d = JSON.parse(text); } catch (e) { d = null; }
@@ -132,18 +158,20 @@ export function createSync(o) {
     if (cm !== canon(local)) o.applyRemote(merged, { device: d.device || '' });
   }
 
-  async function push(cfg) {
-    if (!cfg.sha) { verified = null; await ensurePrivate(cfg); }   // 要新建文件（云端被删过或重建过）：再确认一次仓库没变成公开的
+  async function push(cfg, check) {
+    if (!cfg.sha) { verified = null; await ensurePrivate(cfg, check); }   // 要新建文件（云端被删过或重建过）：再确认一次仓库没变成公开的
     for (let i = 0; i < 4; i++) {
+      check();
       const version = o.editVersion();
       const body = {
         message: `更新账本（${o.device}）`,
         content: toB64(JSON.stringify({ app: 'house-ledger', v: 1, device: o.device, savedAt: new Date().toISOString(), state: o.getState() })),
       };
       if (cfg.sha) body.sha = cfg.sha;
-      const r = await gh(cfg, 'PUT', filePath(cfg), { body });
+      const r = await gh(cfg, 'PUT', filePath(cfg), { body, check });
       if (r.ok) {
         const j = await r.json();
+        check();
         cfg.sha = j.content.sha;
         cfg.etag = null;
         cfg.dirty = o.editVersion() !== version;      // 上传期间又改过：留到下一次
@@ -151,36 +179,41 @@ export function createSync(o) {
       }
       if (r.status !== 409 && r.status !== 422) throw httpError(r);
       cfg.etag = null;
-      await pull(cfg);                                // 云端被别的设备改过：合并后再传
+      await pull(cfg, check);                         // 云端被别的设备改过：合并后再传
       if (!cfg.dirty) return;
     }
     throw new SyncError('mergeFail');
   }
 
-  async function run() {
+  async function run(epoch) {
+    if (epoch !== generation) return { ok: true, cancelled: true };
     const cfg = o.getConfig();
     if (!cfg) return { ok: true, skipped: true };
+    const check = () => { if (epoch !== generation || o.getConfig() !== cfg) throw new SyncCancelled(); };
     try {
-      await ensurePrivate(cfg);
-      await pull(cfg);
-      if (cfg.dirty) await push(cfg);
+      await ensurePrivate(cfg, check);
+      await pull(cfg, check);
+      if (cfg.dirty) await push(cfg, check);
+      check();
       cfg.at = Date.now();
       cfg.offline = false;
       cfg.err = null;
       return { ok: true };
     } catch (e) {
+      if (e instanceof SyncCancelled || epoch !== generation || o.getConfig() !== cfg) return { ok: true, cancelled: true };
       const code = e instanceof SyncError ? e.code : 'unknown';
       cfg.offline = code === 'net';
       cfg.err = code === 'net' ? null : { code, vars: e.vars || {}, message: e instanceof SyncError ? '' : String(e && e.message || e) };
       return { ok: false, error: cfg.err, offline: cfg.offline };
     } finally {
-      o.saveConfig(cfg);
+      if (epoch === generation && o.getConfig() === cfg) o.saveConfig(cfg);
     }
   }
 
   /** 同一时间只跑一个同步 */
   function syncNow() {
-    const p = chain.then(run);
+    const epoch = generation;
+    const p = chain.then(() => run(epoch));
     chain = p.catch(() => {});
     return p;
   }
@@ -196,5 +229,5 @@ export function createSync(o) {
     return info.full_name || repo;
   }
 
-  return { syncNow, checkRepo };
+  return { syncNow, checkRepo, cancel };
 }

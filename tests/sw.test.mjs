@@ -4,9 +4,38 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { BUILD, newerBuild } from '../src/version.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function worker(addAll) {
+  const events = {}, removed = [], order = [];
+  const old = 'house-ledger-v' + (Number(BUILD.match(/\d+$/)[0]) - 1);
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'sw.js'), 'utf8'), {
+    self: { addEventListener: (name, fn) => { events[name] = fn; },
+      skipWaiting: () => { order.push('skip'); }, clients: { claim: () => { order.push('claim'); } } },
+    caches: { open: async () => ({ addAll: async () => { await addAll(); order.push('cached'); } }),
+      keys: async () => [old, BUILD, 'picknest-v99'], delete: async name => { removed.push(name); order.push('delete'); return true; } },
+  });
+  return { removed, order, old, fire: name => { let done; events[name]({ waitUntil: p => { done = p; } }); return done; } };
+}
+
+test('核心文件下载失败时安装失败，不接管页面、不删除旧离线版本', async () => {
+  const w = worker(async () => { throw Error('download failed'); });
+  await assert.rejects(w.fire('install'), /download failed/);
+  assert.deepEqual(w.order, []);
+  assert.deepEqual(w.removed, []);
+});
+
+test('核心文件全部存好才启用更新，激活只清理本 App 旧缓存并等待接管完成', async () => {
+  const w = worker(async () => {});
+  await w.fire('install');
+  assert.deepEqual(w.order, ['cached', 'skip']);
+  await w.fire('activate');
+  assert.deepEqual(w.removed, [w.old]);
+  assert.deepEqual(w.order, ['cached', 'skip', 'delete', 'claim']);
+});
 test('sw.js 的 CORE 包含全部程序文件，而且每个文件都存在', () => {
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
   const core = [...sw.match(/const CORE = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSync, toB64, fromB64, SYNC_FILE, syncCode, parseSyncCode, tokenDaysLeft, tokenWarn, syncPhase, validTokenExp } from '../src/core/sync.js';
+import { createSync, storedSyncConfig, toB64, fromB64, SYNC_FILE, syncCode, parseSyncCode, tokenDaysLeft, tokenWarn, syncPhase, validTokenExp } from '../src/core/sync.js';
 import { blankState, stamp } from '../src/core/store.js';
 
 // 一个最小的模拟 GitHub：一个文件、sha、409 冲突、ETag
@@ -35,6 +35,45 @@ function device(gh, name) {
   return d;
 }
 
+test('另一窗口停止同步：即使 storage 事件还没到，也不上传，不把旧配置写回去', async () => {
+  const gh = mockGitHub(), cfg = { repo: 'me/data', token: 'synthetic', dirty: true };
+  let disk = JSON.stringify({ sync: cfg }), current = { ...cfg };
+  const storage = { getItem: () => disk, setItem: (_, value) => { disk = value; } };
+  const refresh = () => (current = storedSyncConfig(storage, 'local', current));
+  const sync = createSync({ getState: blankState, applyRemote() {}, getConfig: refresh, saveConfig() {}, editVersion: () => 0, device: 'test', fetch: gh.fetch });
+  storage.setItem('local', JSON.stringify({ sync: null }));
+  assert.equal((await sync.syncNow()).skipped, true);
+  assert.equal(gh.puts, 0);
+  current = { ...cfg }; // 旧窗口的迟到保存也必须先重新读连接设置。
+  storage.setItem('local', JSON.stringify({ sync: refresh(), theme: 'dark' }));
+  assert.equal(JSON.parse(disk).sync, null);
+});
+
+test('跨窗口停止或换令牌时丢弃旧请求结果；同一连接的 sha 变化不打断本窗口同步', async () => {
+  const gh = mockGitHub();
+  let current = { repo: 'me/data', token: 'old', dirty: true }, disk = JSON.stringify({ sync: current });
+  const storage = { getItem: () => disk };
+  assert.equal(storedSyncConfig(storage, 'local', current), current);
+  let started, release;
+  const ready = new Promise(resolve => { started = resolve; });
+  const waiting = new Promise(resolve => { release = resolve; });
+  const realFetch = gh.fetch;
+  gh.fetch = async (url, opt) => {
+    if (url.includes('/contents/')) { started(); return waiting; }
+    return realFetch(url, opt);
+  };
+  const sync = createSync({ getState: blankState, applyRemote() { assert.fail('旧结果不能写回'); },
+    getConfig: () => (current = storedSyncConfig(storage, 'local', current)), saveConfig() {}, editVersion: () => 0, device: 'test', fetch: gh.fetch });
+  const running = sync.syncNow(); await ready;
+  disk = JSON.stringify({ sync: { repo: 'me/data', token: 'new' } });
+  release({ status: 404, ok: false });
+  assert.equal((await running).cancelled, true);
+  assert.equal(gh.puts, 0);
+  assert.equal(current.token, 'new');
+  disk = JSON.stringify({ sync: { ...current, sha: 'from-other-window' } });
+  assert.equal(storedSyncConfig(storage, 'local', current), current, '相同令牌与仓库保留当前任务的配置对象');
+});
+
 test('base64 round trip keeps Chinese text', () => {
   assert.equal(fromB64(toB64('合租账本 ✓ $41.47')), '合租账本 ✓ $41.47');
 });
@@ -67,6 +106,53 @@ test('an edit made while uploading stays dirty for the next sync', async () => {
   mac.edit('b1', { total: 1 });
   await mac.sync.syncNow();
   assert.equal(mac.cfg.dirty, true);
+});
+
+test('下载期间停止同步：中止请求，晚到的响应不合并、不上传，排队任务不再运行', async () => {
+  const gh = mockGitHub(), mac = device(gh, 'Mac');
+  mac.edit('local', { total: 1 });
+  let release, started, signal;
+  const waiting = new Promise(resolve => { started = resolve; });
+  const response = new Promise(resolve => { release = resolve; });
+  const realFetch = gh.fetch;
+  gh.fetch = async (url, opt) => {
+    if (opt.method === 'GET' && url.includes('/contents/')) { signal = opt.signal; started(); return response; }
+    return realFetch(url, opt);
+  };
+  const running = mac.sync.syncNow(), queued = mac.sync.syncNow();
+  await waiting;
+  mac.cfg = null; mac.sync.cancel();
+  assert.equal(signal.aborted, true);
+  release({ status: 404, ok: false });
+  assert.equal((await running).cancelled, true);
+  assert.equal((await queued).cancelled, true);
+  assert.equal(gh.puts, 0);
+  assert.deepEqual(mac.applied, []);
+});
+
+test('响应正文还在读取时换连接：旧结果不写回，新连接仍可同步', async () => {
+  const gh = mockGitHub(), mac = device(gh, 'Mac');
+  let release, started;
+  const waiting = new Promise(resolve => { started = resolve; });
+  const response = new Promise(resolve => { release = resolve; });
+  const realFetch = gh.fetch;
+  gh.fetch = async (url, opt) => {
+    if (opt.method === 'GET' && url.includes('/contents/')) return { status: 200, ok: true, headers: { get: () => null }, json: () => { started(); return response; } };
+    return realFetch(url, opt);
+  };
+  const running = mac.sync.syncNow();
+  await waiting;
+  mac.sync.cancel(); mac.cfg = { repo: 'me/data', token: 'new' };
+  const remote = blankState();
+  remote.data.providers.old = { id: 'old', name: 'Old connection', category: 'internet', updatedAt: 1 };
+  release({ sha: 'old', encoding: 'base64', content: toB64(JSON.stringify({ app: 'house-ledger', state: remote })) });
+  assert.equal((await running).cancelled, true);
+  assert.deepEqual(mac.applied, []);
+  assert.equal(mac.state.data.providers.old, undefined);
+  assert.equal(mac.cfg.sha, undefined);
+  gh.fetch = realFetch;
+  assert.equal((await mac.sync.syncNow()).ok, true);
+  assert.equal(gh.puts, 1);
 });
 
 test('errors are reported as codes; offline is not an error', async () => {

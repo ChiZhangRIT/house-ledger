@@ -1,6 +1,6 @@
 // 合租账本：启动、数据、路由、同步。各页面在 views/ 里，计算在 core/ 里。
-import { normalizeState, mergeStates, stamp, live, canon, deletedRecord } from './core/store.js';
-import { createSync, syncPhase } from './core/sync.js';
+import { normalizeState, mergeStates, mergeRecord, saveStoredState, stamp, live, canon, deletedRecord } from './core/store.js';
+import { createSync, storedSyncConfig, syncPhase } from './core/sync.js';
 import { buildRentLedger, housingPayments } from './core/rent.js';
 import { today } from './core/dates.js';
 import { t, setLang, getLang, LANGS } from './i18n.js';
@@ -12,7 +12,7 @@ import * as tenants from './views/tenants.js';
 import * as person from './views/person.js';
 import * as settings from './views/settings.js';
 import { openAdd, addFiles } from './views/add.js';
-import { loadUsage, saveUsage, usageChanges, withoutUsage, clearUsage } from './core/usageStore.js';
+import { loadUsage, saveUsage, usageChanges, withoutSavedUsage, clearUsage } from './core/usageStore.js';
 import { createPge } from './views/pge.js';
 
 const KEY = 'hl.state', LKEY = 'hl.local';
@@ -34,8 +34,14 @@ let editVersion = 0, cache = null, batching = 0, pending = false, silent = 0;
 // 用电明细单独存 IndexedDB（见 core/usageStore.js）；读进来之前和 IndexedDB 用不了时，照旧整份存 localStorage
 let usageStore = 'loading', usageTimer = null;
 const usageSaved = new Map();
-function saveState() {
-  try { localStorage.setItem(KEY, JSON.stringify(usageStore === 'idb' ? withoutUsage(S) : S)); }
+function saveState(incoming = null) {
+  try {
+    const merged = saveStoredState(localStorage, KEY, S, incoming,
+      usageStore === 'idb' ? state => withoutSavedUsage(state, usageSaved) : undefined);
+    if (canon(merged) !== canon(S)) {
+      S = mergeStates(S, merged); cache = null;
+    }
+  }
   catch (e) { toast(t('err.storage'), { ms: 8000 }); }
   if (usageStore === 'idb') { clearTimeout(usageTimer); usageTimer = setTimeout(flushUsage, 400); }
 }
@@ -44,7 +50,16 @@ function flushUsage() {
   clearTimeout(usageTimer);
   const changes = usageChanges(usageSaved, S);
   if (!changes.length) return Promise.resolve(true);
-  return saveUsage(changes).then(() => { for (const { c, rec } of changes) usageSaved.set(c + '/' + rec.id, rec); return true; })
+  return saveUsage(changes).then(saved => {
+    let merged = false;
+    for (const { c, rec } of saved) {
+      const current = S.data[c][rec.id], next = mergeRecord(c, current, rec);
+      if (canon(next) !== canon(current)) { S.data[c][rec.id] = next; merged = true; }
+      usageSaved.set(c + '/' + rec.id, canon(S.data[c][rec.id]) === canon(rec) ? S.data[c][rec.id] : rec);
+    }
+    if (merged) changed(); else saveState(); // 事务成功后才清掉 localStorage 中的暂存明细。
+    return true;
+  })
     .catch(() => { toast(t('err.storage'), { ms: 8000 }); return false; });
 }
 // 先把本机的明细读进来并补写进 IndexedDB，写成功后才从 localStorage 拿掉明细（中途关掉也不丢）；
@@ -55,12 +70,23 @@ const usageLoaded = (typeof indexedDB === 'undefined' ? Promise.reject(new Error
   cache = null; render();
   return flushUsage();
 }).then(ok => { usageStore = ok ? 'idb' : 'local'; saveState(); }, () => { usageStore = 'local'; });
-function saveLocal() { try { localStorage.setItem(LKEY, JSON.stringify(L)); } catch (e) { /* 本机设置存不下也不影响使用 */ } }
+function refreshLocalSync() {
+  const next = storedSyncConfig(localStorage, LKEY, L.sync);
+  if (next === L.sync) return false;
+  L.sync = next;
+  clearTimeout(pushTimer); sync.cancel(); renderSyncBadge();
+  return true;
+}
+function saveLocal(replaceSync = false) {
+  if (!replaceSync) refreshLocalSync();
+  try { localStorage.setItem(LKEY, JSON.stringify(L)); } catch (e) { /* 本机设置存不下也不影响使用 */ }
+}
 
 function changed() {
   editVersion++;
   cache = null;
   saveState();
+  refreshLocalSync();
   if (L.sync) { L.sync.dirty = true; saveLocal(); schedulePush(); }
   if (silent) renderSyncBadge();
   else if (batching) pending = true; else render();
@@ -98,6 +124,18 @@ function mergeIn(other) {
   changed();
 }
 function setPref(k, v) { L.prefs[k] = v; saveLocal(); }
+
+// 合并事件快照和磁盘：同时保存时磁盘可能已换成另一份，两份都要保留；旧快照按修改时间合并，不覆盖新值。
+window.addEventListener('storage', e => {
+  if (e.storageArea !== localStorage) return;
+  if (e.key === LKEY || e.key === null) { if (refreshLocalSync()) render(); return; }
+  if (e.key !== KEY || !e.newValue) return;
+  const before = S;
+  let incoming;
+  try { incoming = JSON.parse(e.newValue); } catch (err) { return; }
+  saveState(incoming);
+  if (S !== before) changed();
+});
 
 // 算出来的东西：数据不变就不重算
 function derived() {
@@ -227,7 +265,7 @@ let pushTimer = null, lastSyncTry = 0;
 const sync = createSync({
   getState: () => S,
   applyRemote: (merged) => { S = merged; cache = null; saveState(); render(); },
-  getConfig: () => L.sync,
+  getConfig: () => { refreshLocalSync(); return L.sync; },
   saveConfig: (cfg) => { if (L.sync === cfg) { saveLocal(); renderSyncBadge(); } },
   editVersion: () => editVersion,
   device: DEVICE,
@@ -236,8 +274,8 @@ ctx.sync = {
   // 等本机的用电明细读进来再同步，免得上传一份缺明细的账本
   now: () => { lastSyncTry = Date.now(); return usageLoaded.then(() => sync.syncNow()); },
   checkRepo: sync.checkRepo,
-  connect: (cfg) => { L.sync = cfg; saveLocal(); },
-  stop: () => { clearTimeout(pushTimer); L.sync = null; saveLocal(); render(); },
+  connect: (cfg) => { sync.cancel(); L.sync = cfg; saveLocal(true); },
+  stop: () => { clearTimeout(pushTimer); L.sync = null; sync.cancel(); saveLocal(true); render(); },
 };
 // PG&E 用电明细：和 PG&E 页面里的书签小程序连接（见 views/pge.js）
 ctx.pge = createPge(ctx);

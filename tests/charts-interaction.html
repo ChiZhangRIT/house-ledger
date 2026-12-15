@@ -58,7 +58,8 @@ const withHoverMouse = (available, check) => {
 const tap = (chart, index = 0, legacyClick = false) => {
   const hit = chart.querySelectorAll('.viz-hit')[index], rect = hit.getBoundingClientRect();
   const event = { bubbles: true, pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: rect.left + rect.width / 2, clientY: rect.top + 40, detail: 1 };
-  hit.dispatchEvent(new PointerEvent('pointerdown', event)); hit.focus();
+  // 合成点按可能落在检查结果列表下方；聚焦不自动滚页，滚动关闭浮层另有独立用例。
+  hit.dispatchEvent(new PointerEvent('pointerdown', event)); hit.focus({ preventScroll: true });
   hit.dispatchEvent(new PointerEvent('pointerup', event));
   hit.dispatchEvent(new PointerEvent('pointerleave', { ...event, bubbles: false }));
   hit.dispatchEvent(legacyClick ? new MouseEvent('click', event) : new PointerEvent('click', event));
@@ -81,7 +82,7 @@ const billHistory = (utility = 'electricity', metric = 'total') => {
   return { root, count, ctx };
 };
 const cases = [
-  ['全部账单可横向浏览，每屏仍显示 12 张，不受旧的 12 张偏好限制', async () => {
+  ['全部账单可横向浏览，每屏最多 12 张，往年同期在窄屏保持可读柱宽', async () => {
     for (const [utility, metric] of [['electricity', 'total'], ['water', 'total'], ['electricity', 'daily']]) {
       const { root, count } = billHistory(utility, metric);
       await nextFrame(); await nextFrame();
@@ -90,7 +91,13 @@ const cases = [
         assert(plot.scrollWidth > plot.clientWidth, '图表没有可滚动的历史');
         assert(plot.scrollLeft > 0, '没有从最新账单开始显示');
         const band = +plot.querySelector('.viz-hit').getAttribute('width');
-        assert(Math.abs(band * 12 + 64 - plot.clientWidth) < 1, '每屏显示数量不是 12 张');
+        const visible = (plot.clientWidth - 64) / band;
+        if (metric === 'total') assert(Math.abs(visible - 12) < 0.05, '整期图每屏显示数量不是 12 张');
+        else {
+          assert(visible >= 1 && visible <= 12.05 && Math.abs(visible - Math.round(visible)) < 0.05, '同期图未按整张账单自适应');
+          for (const bar of plot.querySelectorAll('.viz-col path, .viz-col rect'))
+            assert(bar.getBBox().width >= 3.99, '同期柱子窄于 4px');
+        }
         plot.scrollLeft = 0;
         await nextFrame();
         const first = plot.querySelector('.viz-hit').getBoundingClientRect(), viewport = plot.getBoundingClientRect();
@@ -142,6 +149,7 @@ const cases = [
   ['触屏首次点按保留提示，不立即打开账单', async () => {
     let selected = null;
     const chart = mount('bar', { onSelect: i => { selected = i; fixture.replaceChildren(); } });
+    await nextFrame(); await nextFrame(); // 先完成窄屏布局与 ResizeObserver 重画，再模拟真实点按。
     tap(chart); await nextFrame(); await nextFrame();
     assert(selected === null, '首次点按就打开了账单');
     assert(visibleTip()?.textContent.includes('$120.00'), '手指离开后提示未保留');

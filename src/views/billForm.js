@@ -3,7 +3,7 @@
 import { h, openSheet, signButton, confirmDiscard } from '../ui/dom.js';
 import { t, money, pct, num, unitLabel, period, date } from '../i18n.js';
 import { billChecks } from '../core/checks.js';
-import { billStats, compareBill, billShares, billDays } from '../core/analytics.js';
+import { billStats, compareBill, billShares, billDays, covEnd } from '../core/analytics.js';
 import { overlapDays, addDays, isISODate } from '../core/dates.js';
 import { newId } from '../core/store.js';
 import { KNOWN_PROVIDERS, ITEM_PRESETS, USAGE_PRESETS, USAGE_UNITS } from '../core/providers.js';
@@ -59,9 +59,10 @@ export function manualDraft(ctx, providerId) {
   const cat = categoryOf(ctx, providerId);
   const prev = ctx.D.bills.find(b => b.providerId === providerId);
   const days = prev ? billDays(prev) : cat === 'water' ? 61 : 30;
-  const start = prev && prev.periodEnd ? prev.periodEnd : '';
+  const start = prev && prev.periodEnd ? covEnd(prev) : '';
+  const inclusive = providerInfo(ctx, providerId).periodConvention === 'inclusive';
   return {
-    providerId, statementDate: ctx.D.today, periodStart: start, periodEnd: start ? addDays(start, days) : '', dueDate: '',
+    providerId, statementDate: ctx.D.today, periodStart: start, periodEnd: start ? addDays(start, days - (inclusive ? 1 : 0)) : '', dueDate: '',
     total: cat === 'internet' && prev ? prev.total : null,
     items: (ITEM_PRESETS[cat] || []).map(([key, label]) => ({ key, label, amount: cat === 'internet' && prev ? prev.total : null })),
     usage: (USAGE_PRESETS[cat] || []).map(([key, unit]) => ({ key, unit, amount: null })),
