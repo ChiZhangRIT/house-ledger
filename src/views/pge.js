@@ -64,19 +64,22 @@ export function createPge(ctx) {
 
 /** 「添加到程序坞」或主屏幕的网页 App：没有书签栏，也没有书签菜单，书签小程序用不了 */
 export const standaloneApp = () => !!(globalThis.navigator?.standalone || globalThis.matchMedia?.('(display-mode: standalone)').matches);
-/** 网页 App 里的说明：请到 Safari 浏览器里打开同一个网址获取，取到的明细靠多设备同步回来 */
-function standaloneNote() {
+/** 已安装的 App 查看已保存读数；把 Mac 上的更新步骤收起，不显示本窗口的连接状态。 */
+function standaloneNote(compact = false) {
   const url = location.origin + location.pathname;
-  return h('div.check.warn.pge-standalone', null, h('span.check-icon', { 'aria-hidden': 'true' }, '⚠'),
-    h('div', null, h('p', null, t('pge.standalone')),
-      h('button.btn.small', { type: 'button', onclick: async () => { toast(t((await copyText(url)) ? 'pge.urlCopied' : 'pge.copyFail'), { ms: 6000 }); } }, t('pge.copyUrl'))));
+  return h('div.pge-standalone', null, h('p.note', null, t('pge.standalone')),
+    compact ? h('a.link-btn.small', { href: '#/settings' }, t('pge.macHelp'))
+      : h('details', null, h('summary', null, t('pge.macHelp')),
+        h('ol.pge-steps', null, ['pge.macStep1', 'pge.macStep2', 'pge.macStep3'].map(k => h('li', null, t(k, { name: BOOKMARK_NAME })))),
+        h('button.btn.small', { type: 'button', onclick: async () => { toast(t((await copyText(url)) ? 'pge.urlCopied' : 'pge.copyFail'), { ms: 6000 }); } }, t('pge.copyUrl'))),
+    compact ? null : h('p.note', null, t('pge.sessionNote')));
 }
 
 /** 设置 → 账单设置里的「PG&E 用电明细」：书签、用法、安全说明 */
 export function pgeSettings(ctx) {
+  if (standaloneApp()) return standaloneNote();
   const href = bookmarkletHref(location.origin, location.origin + location.pathname);
   return h('div.pge-settings', null,
-    standaloneApp() ? standaloneNote() : null,
     h('p', null, t('pge.how')),
     h('ol.pge-steps', null, [t('pge.step1', { name: BOOKMARK_NAME }), t('pge.step2'), t('pge.step3', { name: BOOKMARK_NAME })].map(s => h('li', null, s))),
     h('div.row', null,
@@ -85,7 +88,7 @@ export function pgeSettings(ctx) {
       h('a.link-btn', { href: PGE_USAGE_URL, target: '_blank', rel: 'noopener' }, t('pge.openSite'))),
     h('p.note', null, t('pge.iphone')),
     h('p.note', null, t('pge.security')),
-    h('p.note', null, t('pge.notAuto')),
+    h('p.note', null, t('pge.notAuto')), h('p.note', null, t('pge.sessionNote')),
     h('p.small', null, ctx.pge ? ctx.pge.status() : null));
 }
 
@@ -95,7 +98,7 @@ export function pgeActions(ctx, { row, rows, series }) {
   if (!p) return null;
   const busy = p.running;
   // 网页 App 里点了也只会弹出一个没有书签栏的 PG&E 窗口：不给获取按钮，只说明去 Safari
-  if (standaloneApp()) return h('div.pge-actions', null, standaloneNote(), h('p.note', null, p.status()));
+  if (standaloneApp()) return h('div.pge-actions', null, standaloneNote(true));
   return h('div.pge-actions', null,
     h('div.row', null,
       row ? h('button.btn.small', { type: 'button', disabled: busy, onclick: () => p.fetchBill(row) }, t('pge.fetchBill')) : null,

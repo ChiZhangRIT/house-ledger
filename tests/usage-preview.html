@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="../styles.css">
 <main id="main" style="max-width:960px;margin:24px auto;padding:0 16px">
   <h1>用电明细预览</h1>
-  <p class="note">只用合成数据渲染账单详情和电力页面的用电明细，不读取或修改账本。参数：?lang=en|zh-Hant-TW、theme=dark、day=YYYY-MM-DD、compare=YYYY-MM-DD、res=900（15 分钟读数）、notemp=1。</p>
+  <p class="note">只用合成数据渲染账单详情和电力页面的用电明细，不读取或修改账本。参数：?lang=en|zh-Hant-TW、theme=dark、day=YYYY-MM-DD、compare=YYYY-MM-DD、res=900（15 分钟读数）、notemp=1、standalone=1（已安装 App 的说明）。</p>
   <div id="bill"></div>
   <div id="page" style="margin-top:16px"></div>
 </main>
@@ -19,6 +19,10 @@ import { billUsageCard, electricityUsageSection } from '../src/views/usage.js';
 import { createPge, pgeSettings } from '../src/views/pge.js';
 
 const q = new URLSearchParams(location.search), H = 3600;
+if (q.get('standalone') === '1') {
+  const original = window.matchMedia.bind(window);
+  window.matchMedia = query => query === '(display-mode: standalone)' ? { matches: true } : original(query);
+}
 setLang(q.get('lang') || 'zh-Hans');
 document.documentElement.dataset.theme = q.get('theme') === 'dark' ? 'dark' : 'light';
 const S = blankState();
